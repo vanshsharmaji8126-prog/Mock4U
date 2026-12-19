@@ -1,0 +1,60 @@
+rules_version = '2';
+
+// Mock4U Storage rules.
+//
+// Used by the web app only (Android does not use Firebase Storage):
+//   * notes/{id}-{filename}     — admin uploads PDF/PNG/JPEG, max 10 MB
+//   * magazines/{id}-{filename} — admin uploads PDF, max 10 MB
+// Signed-in users (real Google/email accounts only — anonymous
+// sign-in is denied) can download individual
+// files; listing a folder is admin-only because the clients never list
+// Storage, and listing would expose files of unpublished notes.
+// Note: getDownloadURL() links carry a download token, so anyone who has
+// a file's URL can open it without signing in — treat note/magazine file
+// URLs as shareable links, not private documents.
+// Everything else is denied.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Real account only: anonymous sign-in gets NO access anywhere.
+    function signedIn() {
+      return request.auth != null
+        && !('firebase' in request.auth.token
+             && 'sign_in_provider' in request.auth.token.firebase
+             && request.auth.token.firebase.sign_in_provider == 'anonymous');
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'vanshsharmaji8126@gmail.com';
+    }
+
+    match /notes/{file=**} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType
+             .matches('(application/pdf|image/png|image/jpeg)');
+      allow delete: if isAdmin();
+    }
+
+    match /magazines/{file=**} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf');
+      allow delete: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

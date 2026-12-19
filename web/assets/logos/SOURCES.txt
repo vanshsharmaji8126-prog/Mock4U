@@ -1,0 +1,65 @@
+Mock4U exam logos — sources and usage notes
+Fetched 2026-12-20. All files visually verified (montage) as the correct organisation's mark.
+Raster files resized to max 256px on the longest side, palette-quantised, transparency kept.
+
+TRADEMARK / NOMINATIVE USE NOTE
+These logos/emblems remain trademarks / official insignia of their respective organisations.
+They are used in Mock4U only nominatively — to identify the exam/organisation a category
+refers to in an exam-prep app. This does not imply endorsement by, or affiliation with,
+SSC, Indian Railways/RRB, IBPS, SBI, the Indian Army, or UP Police. Copyright licences
+below cover the image files only; trademark/insignia restrictions are separate and still apply.
+If the app is ever monetised or published widely, re-check each organisation's logo-use
+policy (IBPS in particular has publicly warned against misuse of its name/logo and claims
+registered trademark rights in it).
+
+1. ssc.png — Staff Selection Commission (SSC) — REAL logo (download)
+   Page:  https://en.wikipedia.org/wiki/File:Staff_Selection_Commission.webp
+   File:  https://upload.wikimedia.org/wikipedia/en/d/d5/Staff_Selection_Commission.webp
+   Original source stated on page: https://ssc.gov.in/
+   Licence: NON-FREE / fair use (Wikipedia non-free logo rationale). Not a free licence —
+   nominative identification use only, low resolution. Converted WebP -> PNG, 256x218.
+   Note: no freely-licensed SSC logo exists on Wikimedia Commons (a Commons copy was deleted).
+
+2. indian-railways.svg — Indian Railways — REAL symbol, but NOT the official emblem (download)
+   Page:  https://commons.wikimedia.org/wiki/File:Indian_Railways_Suburban_Railway_Logo.svg
+   File:  https://upload.wikimedia.org/wikipedia/commons/c/ce/Indian_Railways_Suburban_Railway_Logo.svg
+   Licence: Public domain (PD-textlogo) on Commons; trademarked symbol.
+   LIMITATION: This is the Indian Railways suburban/station roundel (red ring, blue bar),
+   not the official Indian Railways emblem (locomotive + national emblem). The official
+   emblem is not freely licensed on Commons (en.wikipedia copies were deleted), and the
+   official download pages (e.g. https://mcf.indianrailways.gov.in/ministry/our-department/preview/971
+   "Official Logos", red/blue 400/800/1024px) were unreachable from this machine
+   (connection failed, http 000; same for indianrailways.gov.in and RRB sites).
+   RECOMMENDED: replace with the official emblem from that MCF page when it can be reached.
+   SVG kept as-is: 512x415 viewBox, 773 bytes.
+
+3. ibps.png — Institute of Banking Personnel Selection (IBPS) — REAL logo (download)
+   Page:  https://commons.wikimedia.org/wiki/File:IBPS_LOGO.png
+   File:  https://upload.wikimedia.org/wikipedia/commons/d/db/IBPS_LOGO.png
+   Licence: CC BY-SA 4.0 (uploader RipanDas1234, "own work" on Commons). Attribution +
+   share-alike apply to this image file. Resized 800x500 -> 256x160.
+   Caution: IBPS claims registered trademark rights in its name/logo — nominative use only.
+
+4. sbi.svg — State Bank of India (SBI) — REAL logo (download)
+   Page:  https://commons.wikimedia.org/wiki/File:State_Bank_of_India.svg
+   File:  https://upload.wikimedia.org/wikipedia/commons/3/33/State_Bank_of_India.svg
+   Source stated on page: own work using https://sbi.bank.in ; author State Bank of India.
+   Licence: Public domain (simple text-logo) on Commons; trademarked.
+   SVG kept as-is: 378x129, 4,860 bytes.
+
+5. indian-army.png — Indian Army (Defence/Agniveer) — REAL insignia (download, rendered)
+   Page:  https://commons.wikimedia.org/wiki/File:Indian_Army_Insignia.svg
+   File:  https://upload.wikimedia.org/wikipedia/commons/c/c2/Indian_Army_Insignia.svg
+   Source stated on page: https://indianarmy.nic.in/ ; author Government of India.
+   Licence: Public domain in India (Commons PD tag); official-insignia restrictions apply.
+   The source SVG is 349,304 bytes, so this file is a 256x195 PNG render of it
+   (via Wikimedia's thumbnail renderer) instead of shipping the heavy SVG.
+
+6. up-police.png — Uttar Pradesh Police (State) — REAL emblem (download)
+   Page:  https://commons.wikimedia.org/wiki/File:Logo_of_Uttar_Pradesh_Police.png
+   File:  https://upload.wikimedia.org/wikipedia/commons/e/e2/Logo_of_Uttar_Pradesh_Police.png
+   Licence: CC BY-SA 4.0 (uploader Ksh.andronexus, "own work" on Commons). Attribution +
+   share-alike apply to this image file. Resized 1526x1791 -> 218x256.
+
+No text badges were needed; all six are real downloaded marks, with the Railways
+roundel caveat in item 2.

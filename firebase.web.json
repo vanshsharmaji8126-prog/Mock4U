@@ -1,0 +1,28 @@
+{
+  "hosting": {
+    "public": "web",
+    "ignore": [
+      "firebase.web.json",
+      "**/node_modules/**"
+    ],
+    "cleanUrls": true,
+    "trailingSlash": false,
+    "headers": [
+      {
+        "source": "**/*.@(js|css)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public,max-age=300"
+          }
+        ]
+      }
+    ]
+  },
+  "firestore": {
+    "rules": "web/firestore.rules"
+  },
+  "storage": {
+    "rules": "web/storage.rules"
+  }
+}

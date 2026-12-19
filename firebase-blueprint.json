@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student or admin profile in Mock4U. Contains PII restricted to owner and verified admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "email": { "type": "string", "format": "email", "description": "Verified Google account email." },
+        "role": { "type": "string", "enum": ["STUDENT", "ADMIN"], "description": "Account role; clients cannot self-assign ADMIN." },
+        "fullName": { "type": "string", "description": "Display name." },
+        "phone": { "type": "string", "description": "Student mobile number." },
+        "targetExam": { "type": "string", "enum": ["SSC", "RAILWAYS", "BANKING", "DEFENCE", "STATE"] },
+        "preferredLanguage": { "type": "string", "enum": ["ENGLISH", "HINDI", "BILINGUAL"] },
+        "cityState": { "type": "string", "description": "Student city and state." },
+        "onboardingCompleted": { "type": "boolean" },
+        "bookmarkedNoteIds": { "type": "array", "description": "Bounded list of saved note IDs." },
+        "readNotificationIds": { "type": "array", "description": "Bounded list of read notification IDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "email", "role", "fullName", "targetExam", "preferredLanguage", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "MockTest": {
+      "title": "MockTest",
+      "description": "Bilingual mock test with embedded MCQ questions managed by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "examCategory": { "type": "string", "enum": ["SSC", "RAILWAYS", "BANKING", "DEFENCE", "STATE"] },
+        "durationMinutes": { "type": "integer" },
+        "positiveMarks": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "instructions": { "type": "string" },
+        "published": { "type": "boolean" },
+        "questions": { "type": "array", "description": "Bounded list (max 100) of bilingual MCQ maps." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "examCategory", "durationMinutes", "positiveMarks", "negativeMarks", "instructions", "published", "questions", "createdAt", "updatedAt"]
+    },
+    "MockAttempt": {
+      "title": "MockAttempt",
+      "description": "Submitted student attempt record for a mock test.",
+      "type": "object",
+      "properties": {
+        "mockId": { "type": "string" },
+        "mockTitle": { "type": "string" },
+        "studentId": { "type": "string", "description": "Matches request.auth.uid of submitting student." },
+        "studentName": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "responses": { "type": "object", "description": "Map of questionId to selected option index." },
+        "score": { "type": "number" },
+        "totalMarks": { "type": "number" },
+        "accuracyPercent": { "type": "number" },
+        "attemptedCount": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "incorrectCount": { "type": "integer" },
+        "unattemptedCount": { "type": "integer" },
+        "timeSpentSeconds": { "type": "integer" },
+        "submittedAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["mockId", "mockTitle", "studentId", "studentName", "studentEmail", "responses", "score", "totalMarks", "accuracyPercent", "attemptedCount", "correctCount", "incorrectCount", "unattemptedCount", "timeSpentSeconds", "submittedAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Study note, revision sheet, or external PDF link managed by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "examCategory": { "type": "string", "enum": ["SSC", "RAILWAYS", "BANKING", "DEFENCE", "STATE"] },
+        "summary": { "type": "string" },
+        "content": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileUrl": { "type": "string" },
+        "fileType": { "type": "string", "enum": ["TEXT", "PDF", "IMAGE"] },
+        "published": { "type": "boolean" },
+        "uploadedAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "subject", "examCategory", "summary", "content", "fileName", "fileUrl", "fileType", "published", "uploadedAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Global exam alerts and announcements created by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string", "enum": ["Announcement", "New Mock", "Exam Alert"] },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "message", "category", "pinned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles keyed by Firebase Auth UID (PII restricted to owner and admin)."
+    },
+    "/mockTests/{mockId}": {
+      "schema": { "$ref": "#/entities/MockTest" },
+      "description": "Published mocks readable by authenticated students; full CRUD restricted to admin."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/MockAttempt" },
+      "description": "Student test attempts readable/creatable by owner; all readable/manageable by admin."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "Published study notes readable by authenticated students; full CRUD restricted to admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Broadcast notifications readable by authenticated users; full CRUD restricted to admin."
+    }
+  }
+}

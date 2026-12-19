@@ -1,0 +1,6 @@
+{
+  "name": "Mock4U",
+  "description": "Practice. Analyze. Succeed. Complete exam prep platform with bilingual mock tests, analytics, study notes, alerts, and an admin test builder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

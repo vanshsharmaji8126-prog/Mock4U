@@ -1,0 +1,448 @@
+rules_version = '2';
+
+// Mock4U Firestore rules — shared by the web app (default database) and the
+// Android app (named database). Deploy the SAME file to both databases.
+//
+// Access model:
+//   * Signed-in users (real Google/email accounts only — anonymous
+//     sign-in is denied everywhere) can read published
+//     content (mockTests / notes / vocabWords with published == true) and
+//     the broadcast collections (notifications / notices / magazines).
+//   * A student can read/write only their own users/{uid} profile, create
+//     and read only their own attempts, and create/update only their own
+//     scores doc. Scores are readable by every signed-in user because the
+//     web client computes rank/percentile from all scores of a mock.
+//   * The verified admin (email + email_verified) has full access,
+//     including unpublished drafts and deletes.
+//   * Everything else is denied.
+//
+// List-query note: Firestore evaluates list rules per document, so every
+// client query must be provably constrained (published == true for
+// students, studentId == uid for attempts). The queries in web/app.js and
+// FirestoreMock4URepository.kt are written that way; unconstrained lists
+// only pass for the admin, whose check does not depend on document data.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helpers ----------
+
+    // Real account only: anonymous sign-in gets NO access anywhere.
+    function signedIn() {
+      return request.auth != null
+        && !('firebase' in request.auth.token
+             && 'sign_in_provider' in request.auth.token.firebase
+             && request.auth.token.firebase.sign_in_provider == 'anonymous');
+    }
+
+    // Verified admin identity. No database reads, so it is safe inside
+    // list rules. The email-claim guards keep the check safe for any
+    // token shape.
+    function isAdmin() {
+      return signedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'vanshsharmaji8126@gmail.com';
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // serverTimestamp() resolves to request.time, so "<= request.time"
+    // accepts it while rejecting client-forged future timestamps.
+    function isPastTimestamp(v) {
+      return v is timestamp && v <= request.time;
+    }
+
+    // Optional-field validators: pass when the field is absent (so legacy
+    // documents and partial client payloads keep working), type/range
+    // check it when present.
+    function optString(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function optNumber(data, field, minV, maxV) {
+      return !(field in data)
+        || (data[field] is number && data[field] >= minV && data[field] <= maxV);
+    }
+
+    function optBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function optPastTimestamp(data, field) {
+      return !(field in data) || isPastTimestamp(data[field]);
+    }
+
+    // For scheduled-visibility fields (startAt/endAt): null or any
+    // timestamp, including future ones.
+    function optNullableTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function optStringList(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is list && data[field].size() <= maxLen
+            && (data[field].size() == 0 || data[field][0] is string));
+    }
+
+
+    // Optional URL field: empty, or an http(s) URL. Rejects javascript:
+    // and other schemes even for the admin (matches firestore.test.js).
+    function optUrl(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() <= maxLen
+            && (data[field] == '' || data[field].matches('https?://.+')));
+    }
+
+    function isExamCategory(v) {
+      return v is string
+        && v in ['SSC', 'RAILWAYS', 'BANKING', 'DEFENCE', 'STATE'];
+    }
+
+    function isLanguage(v) {
+      return v is string && v in ['ENGLISH', 'HINDI', 'BILINGUAL'];
+    }
+
+    // ---------- Validation blueprints ----------
+
+    // users/{uid}: shape written by web ensureProfile() and Android
+    // ensureUserProfileExists(). fullName is capped at 200 (not 120)
+    // because the web client stores the Google display name untruncated.
+    function isValidUserProfile(data, uid) {
+      return data.userId is string && data.userId == uid
+        && data.email is string && data.email.size() <= 254
+        && data.role is string && data.role in ['STUDENT', 'ADMIN']
+        && data.fullName is string && data.fullName.size() <= 200
+        && optString(data, 'phone', 20)
+        && isExamCategory(data.targetExam)
+        && isLanguage(data.preferredLanguage)
+        && optString(data, 'cityState', 120)
+        && data.onboardingCompleted is bool
+        && optStringList(data, 'bookmarkedNoteIds', 300)
+        && optStringList(data, 'readNotificationIds', 500)
+        && isPastTimestamp(data.createdAt)
+        && isPastTimestamp(data.updatedAt);
+    }
+
+    // mockTests: Android sends the full blueprint; the web admin pastes
+    // free-form JSON where only title + questions are guaranteed by the
+    // client, so only those (plus published/timestamps the client always
+    // sets) are required and everything else is checked if present.
+    // examCategory is a bounded string, not an enum, for the same reason.
+    // questions may be empty (Android admin can delete the last question).
+    function isValidMockTest(data) {
+      return data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && data.questions is list && data.questions.size() <= 100
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.published is bool
+        && optString(data, 'examCategory', 40)
+        && optNumber(data, 'durationMinutes', 1, 600)
+        && optNumber(data, 'positiveMarks', 0, 100)
+        && optNumber(data, 'negativeMarks', 0, 100)
+        && optString(data, 'instructions', 5000)
+        && optNumber(data, 'cutoffMarks', -10000, 10000)
+        && optNumber(data, 'nearMargin', -10000, 10000)
+        && optPastTimestamp(data, 'createdAt')
+        && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 40;
+    }
+
+    // attempts: Android sends the 15 core fields; the web client adds
+    // language / subjectStats / topicStats / questionTimes.
+    function isValidAttempt(data) {
+      return data.mockId is string
+        && data.mockId.size() >= 1 && data.mockId.size() <= 200
+        && data.mockTitle is string && data.mockTitle.size() <= 200
+        && data.studentId is string
+        && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.studentName is string && data.studentName.size() <= 200
+        && data.studentEmail is string && data.studentEmail.size() <= 254
+        && data.responses is map && data.responses.size() <= 100
+        && data.score is number && data.score >= -10000 && data.score <= 10000
+        && data.totalMarks is number
+        && data.totalMarks >= 0 && data.totalMarks <= 10000
+        && data.accuracyPercent is number
+        && data.accuracyPercent >= 0 && data.accuracyPercent <= 100
+        && data.attemptedCount is int
+        && data.attemptedCount >= 0 && data.attemptedCount <= 200
+        && data.correctCount is int
+        && data.correctCount >= 0 && data.correctCount <= 200
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0 && data.incorrectCount <= 200
+        && data.unattemptedCount is int
+        && data.unattemptedCount >= 0 && data.unattemptedCount <= 200
+        && data.timeSpentSeconds is int
+        && data.timeSpentSeconds >= 0 && data.timeSpentSeconds <= 86400
+        && isPastTimestamp(data.submittedAt)
+        && optString(data, 'language', 20)
+        && (!('subjectStats' in data)
+            || (data.subjectStats is map && data.subjectStats.size() <= 100))
+        && (!('topicStats' in data)
+            || (data.topicStats is map && data.topicStats.size() <= 200))
+        && (!('questionTimes' in data)
+            || (data.questionTimes is map && data.questionTimes.size() <= 100));
+    }
+
+    // notes: web adds examName / chapter / storagePath on top of the
+    // Android blueprint. content may be empty when a file is attached.
+    function isValidNote(data) {
+      return data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && data.subject is string
+        && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.published is bool
+        && (!('examCategory' in data) || isExamCategory(data.examCategory))
+        && optString(data, 'examName', 80)
+        && optString(data, 'chapter', 100)
+        && optString(data, 'summary', 500)
+        && optString(data, 'content', 20000)
+        && optString(data, 'fileName', 200)
+        && optUrl(data, 'fileUrl', 1000)
+        && optString(data, 'storagePath', 300)
+        && (!('fileType' in data)
+            || data.fileType in ['TEXT', 'PDF', 'IMAGE'])
+        && optPastTimestamp(data, 'uploadedAt')
+        && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 30;
+    }
+
+    // notifications: web adds startAt/endAt (null or a future timestamp
+    // for scheduled visibility; filtering happens client-side).
+    function isValidNotification(data) {
+      return data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && data.message is string
+        && data.message.size() >= 1 && data.message.size() <= 1500
+        && (!('category' in data)
+            || data.category in ['Announcement', 'New Mock', 'Exam Alert'])
+        && optBool(data, 'pinned')
+        && optNullableTimestamp(data, 'startAt')
+        && optNullableTimestamp(data, 'endAt')
+        && optPastTimestamp(data, 'createdAt')
+        && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 20;
+    }
+
+    function isValidVocabWord(data) {
+      return data.word is string
+        && data.word.size() >= 1 && data.word.size() <= 80
+        && data.meaning is string
+        && data.meaning.size() >= 1 && data.meaning.size() <= 240
+        && data.example is string
+        && data.example.size() >= 1 && data.example.size() <= 500
+        && optString(data, 'emoji', 32)
+        && data.published is bool
+        && optPastTimestamp(data, 'createdAt')
+        && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 20;
+    }
+
+    function isValidNotice(data) {
+      return data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && optString(data, 'desc', 1000)
+        && optUrl(data, 'link', 1000)
+        && optString(data, 'lastDate', 20)
+        && optPastTimestamp(data, 'createdAt')
+        && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 20;
+    }
+
+    function isValidMagazine(data) {
+      return data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && optString(data, 'month', 40)
+        && optUrl(data, 'fileUrl', 1000)
+        && optString(data, 'storagePath', 300)
+        && optPastTimestamp(data, 'createdAt')
+        && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 20;
+    }
+
+    // scores/{mockId}_{uid}: one doc per student per mock, written by the
+    // web client on submit (setDoc, so repeat attempts are updates).
+    function isValidScore(data, scoreId) {
+      return data.keys().hasOnly(
+               ['mockId', 'studentId', 'score', 'totalMarks', 'submittedAt'])
+        && data.mockId is string
+        && data.mockId.size() >= 1 && data.mockId.size() <= 200
+        && data.studentId is string
+        && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && scoreId == data.mockId + '_' + data.studentId
+        && data.score is number && data.score >= -10000 && data.score <= 10000
+        && data.totalMarks is number
+        && data.totalMarks >= 0 && data.totalMarks <= 10000
+        && isPastTimestamp(data.submittedAt);
+    }
+
+    // ---------- users/{uid} ----------
+
+    match /users/{uid} {
+      // No resource.data access here, so getDoc on a not-yet-created
+      // profile (ensureProfile) is allowed for the owner.
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidUserProfile(incoming(), uid)
+        && incoming().keys().hasAll([
+             'userId', 'email', 'role', 'fullName', 'targetExam',
+             'preferredLanguage', 'onboardingCompleted',
+             'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+             'userId', 'email', 'role', 'fullName', 'phone', 'targetExam',
+             'preferredLanguage', 'cityState', 'onboardingCompleted',
+             'bookmarkedNoteIds', 'readNotificationIds',
+             'createdAt', 'updatedAt'])
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            // Students can never self-assign ADMIN.
+            && incoming().role == 'STUDENT'
+            // Email must match the auth token; accounts without an
+            // email claim must store an empty email.
+            && (
+              ('email' in request.auth.token
+                && request.auth.token.email is string
+                && incoming().email == request.auth.token.email.lower())
+              || (!('email' in request.auth.token) && incoming().email == '')
+            )
+          )
+        );
+
+      allow update: if isValidUserProfile(incoming(), uid)
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().userId == existing().userId
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+                 'fullName', 'phone', 'targetExam', 'preferredLanguage',
+                 'cityState', 'onboardingCompleted', 'bookmarkedNoteIds',
+                 'readNotificationIds', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Published content (admin-managed) ----------
+
+    // Students must query with where('published', '==', true);
+    // the admin may list everything, including drafts.
+    match /mockTests/{mockId} {
+      allow get, list: if signedIn()
+        && (isAdmin() || existing().get('published', false) == true);
+      allow create, update: if isAdmin() && isValidMockTest(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /notes/{noteId} {
+      allow get, list: if signedIn()
+        && (isAdmin() || existing().get('published', false) == true);
+      allow create, update: if isAdmin() && isValidNote(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /vocabWords/{wordId} {
+      allow get, list: if signedIn()
+        && (isAdmin() || existing().get('published', false) == true);
+      allow create, update: if isAdmin() && isValidVocabWord(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Broadcast content (admin-managed) ----------
+
+    // No published flag: every signed-in user can read.
+    // Notification startAt/endAt visibility is filtered client-side, so
+    // future/expired notifications are technically readable via the API.
+    match /notifications/{notificationId} {
+      allow get, list: if signedIn();
+      allow create, update: if isAdmin() && isValidNotification(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /notices/{noticeId} {
+      allow get, list: if signedIn();
+      allow create, update: if isAdmin() && isValidNotice(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /magazines/{magazineId} {
+      allow get, list: if signedIn();
+      allow create, update: if isAdmin() && isValidMagazine(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- attempts ----------
+
+    match /attempts/{attemptId} {
+      // Students must query with where('studentId', '==', uid);
+      // the admin may list all attempts.
+      allow get, list: if signedIn()
+        && (isAdmin() || existing().get('studentId', '') == request.auth.uid);
+
+      allow create: if signedIn()
+        && incoming().studentId == request.auth.uid
+        && incoming().keys().hasAll([
+             'mockId', 'mockTitle', 'studentId', 'studentName',
+             'studentEmail', 'responses', 'score', 'totalMarks',
+             'accuracyPercent', 'attemptedCount', 'correctCount',
+             'incorrectCount', 'unattemptedCount', 'timeSpentSeconds',
+             'submittedAt'])
+        && incoming().keys().hasOnly([
+             'mockId', 'mockTitle', 'studentId', 'studentName',
+             'studentEmail', 'responses', 'score', 'totalMarks',
+             'accuracyPercent', 'attemptedCount', 'correctCount',
+             'incorrectCount', 'unattemptedCount', 'timeSpentSeconds',
+             'submittedAt', 'language', 'subjectStats', 'topicStats',
+             'questionTimes'])
+        && isValidAttempt(incoming())
+        // The attempt must belong to a mock that exists in this database.
+        && exists(/databases/$(database)/documents/mockTests/$(request.resource.data.mockId));
+
+      // Attempts are immutable for students after submit.
+      allow update: if isAdmin() && isValidAttempt(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- scores ----------
+
+    match /scores/{scoreId} {
+      // Readable by every signed-in user: the web client reads all scores
+      // for a mock (where mockId == ...) to compute rank/percentile.
+      // Only mockId/studentId/score/totalMarks/submittedAt are stored,
+      // so this exposes scores, not names or answers.
+      allow get, list: if signedIn();
+
+      allow create: if isValidScore(incoming(), scoreId)
+        && (isAdmin() || incoming().studentId == request.auth.uid);
+
+      // Repeat attempt on the same mock overwrites via setDoc (update).
+      allow update: if isValidScore(incoming(), scoreId)
+        && (isAdmin()
+            || (existing().get('studentId', '') == request.auth.uid
+                && incoming().studentId == request.auth.uid));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Default deny ----------
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
