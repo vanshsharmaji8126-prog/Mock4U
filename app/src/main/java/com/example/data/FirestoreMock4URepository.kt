@@ -27,6 +27,9 @@ class FirestoreMock4URepository(context: Context) : Mock4URepository {
     private val mocksCol by lazy { db.collection("mockTests") }
     private val notesCol by lazy { db.collection("notes") }
     private val vocabCol by lazy { db.collection("vocabWords") }
+    private val vocabQuizzesCol by lazy { db.collection("vocabQuizzes") }
+    private val vocabAttemptsCol by lazy { db.collection("vocabAttempts") }
+    private val vocabScoresCol by lazy { db.collection("vocabScores") }
     private val notifCol by lazy { db.collection("notifications") }
     private val noticesCol by lazy { db.collection("notices") }
     private val magsCol by lazy { db.collection("magazines") }
@@ -337,17 +340,43 @@ class FirestoreMock4URepository(context: Context) : Mock4URepository {
         Result.failure(e)
     }
 
-    override suspend fun createVocabWord(word: VocabWord): Result<String> = try {
+    private fun vocabToMap(word: VocabWord, isCreate: Boolean): HashMap<String, Any?> {
+        val mEn = word.displayMeaningEn.trim().take(300)
+        val mHi = word.meaningHi.trim().take(300)
+        val exEn = word.displayExampleEn.trim().take(600)
+        val exHi = word.exampleHi.trim().take(600)
+        val legacyMeaning = mEn.ifBlank { mHi }.ifBlank { "Meaning" }.take(300)
+        val legacyExample = exEn.ifBlank { exHi }.ifBlank { "Example sentence" }.take(600)
+        val key = word.dbbyteKey.trim().take(300)
+        val dateIso = word.publishDate.trim().takeIf { isValidIsoDate(it) } ?: todayDateIso()
         val data = hashMapOf<String, Any?>(
             "word" to word.word.trim().take(80),
-            "meaning" to word.meaning.trim().take(240),
-            "example" to word.example.trim().take(500),
+            "meaning" to legacyMeaning,
+            "meaningEn" to mEn,
+            "meaningHi" to mHi,
+            "example" to legacyExample,
+            "exampleEn" to exEn,
+            "exampleHi" to exHi,
+            "synonym" to word.synonym.trim().take(200),
+            "antonym" to word.antonym.trim().take(200),
+            "trick" to word.trick.trim().take(300),
             "emoji" to word.emoji.trim().ifBlank { "📘" }.take(32),
+            "examTags" to word.examTags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(10),
+            "publishDate" to dateIso,
+            "objectKey" to key,
+            "storagePath" to key,
+            "fileName" to word.fileName.trim().take(200),
+            "fileType" to word.fileType.trim().take(40),
+            "fileSize" to word.fileSize.coerceIn(0L, DbbyteStorageClient.MAX_FILE_BYTES),
             "published" to true,
-            "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        val ref = vocabCol.add(data).await()
+        if (isCreate) data["createdAt"] = FieldValue.serverTimestamp()
+        return data
+    }
+
+    override suspend fun createVocabWord(word: VocabWord): Result<String> = try {
+        val ref = vocabCol.add(vocabToMap(word, isCreate = true)).await()
         Result.success(ref.id)
     } catch (e: CancellationException) {
         throw e
@@ -356,13 +385,240 @@ class FirestoreMock4URepository(context: Context) : Mock4URepository {
         Result.failure(e)
     }
 
-    override suspend fun deleteVocabWord(wordId: String): Result<Unit> = try {
-        vocabCol.document(wordId).delete().await()
+    override suspend fun updateVocabWord(word: VocabWord): Result<Unit> = try {
+        vocabCol.document(word.id).update(vocabToMap(word, isCreate = false)).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.DELETE, "vocabWords/$wordId")
+        handleFirestoreError(e, OperationType.UPDATE, "vocabWords/${word.id}")
+        Result.failure(e)
+    }
+
+    override suspend fun deleteVocabWord(word: VocabWord): Result<Unit> = try {
+        if (word.dbbyteKey.isNotBlank()) {
+            DbbyteStorageClient.deleteFile(word.dbbyteKey)
+        }
+        vocabCol.document(word.id).delete().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "vocabWords/${word.id}")
+        Result.failure(e)
+    }
+
+    // ---------- Vocab Quizzes & Attempts ----------
+
+    override suspend fun getVocabQuizzes(isAdmin: Boolean): Result<List<VocabQuiz>> = try {
+        val snap = if (isAdmin) {
+            vocabQuizzesCol.get().await()
+        } else {
+            vocabQuizzesCol.whereEqualTo("published", true).get().await()
+        }
+        val list = snap.documents.map { it.toVocabQuiz() }
+            .sortedByDescending { it.createdAtMillis }
+        Result.success(list)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "vocabQuizzes")
+        Result.failure(e)
+    }
+
+    override suspend fun createVocabQuiz(quiz: VocabQuiz): Result<String> = try {
+        val qMaps = quiz.questions.take(100).mapIndexed { idx, q ->
+            hashMapOf<String, Any>(
+                "id" to q.id.ifBlank { "vq${idx + 1}" },
+                "word" to q.word.trim().take(80),
+                "textEn" to q.textEn.trim(),
+                "textHi" to q.textHi.trim(),
+                "optionsEn" to q.optionsEn.take(4),
+                "optionsHi" to (if (q.optionsHi.size == 4) q.optionsHi else emptyList()),
+                "correctOptionIndex" to q.correctOptionIndex.coerceIn(0, 3),
+                "explanationEn" to q.explanationEn.trim(),
+                "explanationHi" to q.explanationHi.trim()
+            )
+        }
+        val dateIso = quiz.publishDate.trim().takeIf { isValidIsoDate(it) } ?: todayDateIso()
+        val data = hashMapOf<String, Any>(
+            "title" to quiz.title.trim().take(200),
+            "publishDate" to dateIso,
+            "durationMinutes" to quiz.durationMinutes.coerceIn(1, 180),
+            "positiveMarks" to quiz.positiveMarks.coerceIn(0.0, 100.0),
+            "negativeMarks" to quiz.negativeMarks.coerceIn(0.0, 100.0),
+            "published" to quiz.published,
+            "questions" to qMaps,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val ref = vocabQuizzesCol.add(data).await()
+        Result.success(ref.id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "vocabQuizzes")
+        Result.failure(e)
+    }
+
+    override suspend fun deleteVocabQuiz(quizId: String): Result<Unit> = try {
+        vocabQuizzesCol.document(quizId).delete().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "vocabQuizzes/$quizId")
+        Result.failure(e)
+    }
+
+    override suspend fun getVocabAttempts(userId: String, isAdmin: Boolean): Result<List<VocabQuizAttempt>> = try {
+        val snap = if (isAdmin) {
+            vocabAttemptsCol.get().await()
+        } else {
+            vocabAttemptsCol.whereEqualTo("studentId", userId).get().await()
+        }
+        val list = snap.documents.map { it.toVocabQuizAttempt() }
+            .sortedByDescending { it.submittedAtMillis }
+        Result.success(list)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "vocabAttempts")
+        Result.failure(e)
+    }
+
+    override suspend fun submitVocabAttemptAndCompare(attempt: VocabQuizAttempt): Result<ScoreComparison?> = try {
+        val data = hashMapOf<String, Any>(
+            "quizId" to attempt.quizId.take(200),
+            "quizTitle" to attempt.quizTitle.take(200),
+            "studentId" to attempt.studentId.take(128),
+            "studentName" to attempt.studentName.take(200),
+            "studentEmail" to attempt.studentEmail.take(254),
+            "responses" to attempt.responses,
+            "score" to attempt.score.coerceIn(-10000.0, 10000.0),
+            "totalMarks" to attempt.totalMarks.coerceIn(0.0, 10000.0),
+            "accuracyPercent" to attempt.accuracyPercent.coerceIn(0.0, 100.0),
+            "attemptPercent" to attempt.attemptPercent.coerceIn(0.0, 100.0),
+            "attemptedCount" to attempt.attemptedCount.coerceIn(0, 200),
+            "correctCount" to attempt.correctCount.coerceIn(0, 200),
+            "incorrectCount" to attempt.incorrectCount.coerceIn(0, 200),
+            "unattemptedCount" to attempt.unattemptedCount.coerceIn(0, 200),
+            "timeSpentSeconds" to attempt.timeSpentSeconds.coerceIn(0, 86400),
+            "wrongWords" to attempt.wrongWords.distinct().take(100),
+            "language" to attempt.language.take(20),
+            "submittedAt" to FieldValue.serverTimestamp()
+        )
+        vocabAttemptsCol.add(data).await()
+
+        val scoreId = "${attempt.quizId}_${attempt.studentId}"
+        try {
+            val scoreData = hashMapOf<String, Any>(
+                "quizId" to attempt.quizId.take(200),
+                "studentId" to attempt.studentId.take(128),
+                "score" to attempt.score.coerceIn(-10000.0, 10000.0),
+                "totalMarks" to attempt.totalMarks.coerceIn(0.0, 10000.0),
+                "submittedAt" to FieldValue.serverTimestamp()
+            )
+            vocabScoresCol.document(scoreId).set(scoreData).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "vocabScores/$scoreId")
+        }
+
+        val scoresSnap = vocabScoresCol.whereEqualTo("quizId", attempt.quizId).get().await()
+        val allScores = scoresSnap.documents.map { d ->
+            ScoreEntry(
+                mockId = d.getString("quizId").orEmpty(),
+                studentId = d.getString("studentId").orEmpty(),
+                score = d.getDouble("score") ?: 0.0,
+                totalMarks = d.getDouble("totalMarks") ?: 0.0,
+                submittedAtMillis = tsMillis(d, "submittedAt")
+            )
+        }
+        val me = allScores.firstOrNull { it.studentId == attempt.studentId }
+        val comparison = if (me != null && allScores.size >= 2) {
+            val sv = me.score
+            val below = allScores.count { it.score < sv }
+            val eq = allScores.count { it.score == sv }
+            val above = allScores.count { it.score > sv }
+            ScoreComparison(
+                averageScore = allScores.map { it.score }.average(),
+                topperScore = allScores.maxOf { it.score },
+                totalStudents = allScores.size,
+                percentile = ((below + 0.5 * eq) / allScores.size) * 100.0,
+                rank = above + 1,
+                basedOnFirstAttempt = sv != attempt.score
+            )
+        } else null
+        Result.success(comparison)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "vocabAttempts")
+        Result.failure(e)
+    }
+
+    override suspend fun updateWeakVocabWords(userId: String, words: List<String>): Result<List<String>> = try {
+        val clean = words.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(300)
+        usersCol.document(userId).update(
+            mapOf(
+                "weakVocabWords" to clean,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(clean)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$userId")
+        Result.failure(e)
+    }
+
+    override suspend fun addFcmToken(userId: String, token: String): Result<Unit> = try {
+        val clean = token.trim()
+        if (clean.isEmpty()) return Result.success(Unit)
+        val snap = usersCol.document(userId).get().await()
+        val existing = (snap.get("fcmTokens") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        val next = (existing + clean).distinct().takeLast(20)
+        if (next != existing) {
+            usersCol.document(userId).update(
+                mapOf(
+                    "fcmTokens" to next,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$userId")
+        Result.failure(e)
+    }
+
+    override suspend fun removeDeadFcmTokens(
+        deadTokens: List<String>,
+        users: List<UserProfile>
+    ): Result<Unit> = try {
+        val deadSet = deadTokens.toSet()
+        if (deadSet.isEmpty()) return Result.success(Unit)
+        users.forEach { u ->
+            if (u.fcmTokens.any { it in deadSet }) {
+                val cleaned = u.fcmTokens.filterNot { it in deadSet }
+                usersCol.document(u.userId).update(
+                    mapOf(
+                        "fcmTokens" to cleaned,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users")
         Result.failure(e)
     }
 
@@ -644,6 +900,8 @@ class FirestoreMock4URepository(context: Context) : Mock4URepository {
             onboardingCompleted = getBoolean("onboardingCompleted") ?: false,
             bookmarkedNoteIds = (get("bookmarkedNoteIds") as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
             readNotificationIds = (get("readNotificationIds") as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            weakVocabWords = (get("weakVocabWords") as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            fcmTokens = (get("fcmTokens") as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
             createdAtMillis = tsMillis(this, "createdAt"),
             updatedAtMillis = tsMillis(this, "updatedAt")
         )
@@ -718,16 +976,100 @@ class FirestoreMock4URepository(context: Context) : Mock4URepository {
         )
     }
 
-    private fun DocumentSnapshot.toVocabWord(): VocabWord = VocabWord(
-        id = id,
-        word = getString("word").orEmpty(),
-        meaning = getString("meaning").orEmpty(),
-        example = getString("example").orEmpty(),
-        emoji = getString("emoji").orEmpty().ifBlank { "📘" },
-        published = getBoolean("published") ?: false,
-        createdAtMillis = tsMillis(this, "createdAt"),
-        updatedAtMillis = tsMillis(this, "updatedAt")
-    )
+    private fun DocumentSnapshot.toVocabWord(): VocabWord {
+        val sp = getString("storagePath").orEmpty()
+        val ok = getString("objectKey").orEmpty()
+        val legacyMeaning = getString("meaning").orEmpty()
+        val legacyExample = getString("example").orEmpty()
+        return VocabWord(
+            id = id,
+            word = getString("word").orEmpty(),
+            meaning = legacyMeaning,
+            meaningEn = getString("meaningEn").orEmpty().ifBlank { legacyMeaning },
+            meaningHi = getString("meaningHi").orEmpty(),
+            example = legacyExample,
+            exampleEn = getString("exampleEn").orEmpty().ifBlank { legacyExample },
+            exampleHi = getString("exampleHi").orEmpty(),
+            synonym = getString("synonym").orEmpty(),
+            antonym = getString("antonym").orEmpty(),
+            trick = getString("trick").orEmpty(),
+            emoji = getString("emoji").orEmpty().ifBlank { "📘" },
+            examTags = (get("examTags") as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            publishDate = getString("publishDate").orEmpty(),
+            objectKey = ok.ifBlank { sp },
+            storagePath = sp,
+            fileName = getString("fileName").orEmpty(),
+            fileType = getString("fileType").orEmpty(),
+            fileSize = getLong("fileSize") ?: 0L,
+            published = getBoolean("published") ?: false,
+            createdAtMillis = tsMillis(this, "createdAt"),
+            updatedAtMillis = tsMillis(this, "updatedAt")
+        )
+    }
+
+    private fun DocumentSnapshot.toVocabQuiz(): VocabQuiz {
+        val rawQs = (get("questions") as? List<*>) ?: emptyList<Any>()
+        val questions = rawQs.mapIndexedNotNull { index, item ->
+            val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+            val optsEn = (map["optionsEn"] as? List<*>)?.map { it?.toString().orEmpty() }
+                ?.let { if (it.size >= 4) it.take(4) else it + List(4 - it.size) { "" } }
+                ?: listOf("", "", "", "")
+            val optsHi = (map["optionsHi"] as? List<*>)?.map { it?.toString().orEmpty() } ?: emptyList()
+            VocabQuizQuestion(
+                id = "${index}_${map["id"]?.toString().orEmpty()}",
+                word = map["word"]?.toString().orEmpty(),
+                textEn = map["textEn"]?.toString().orEmpty(),
+                textHi = map["textHi"]?.toString().orEmpty(),
+                optionsEn = optsEn,
+                optionsHi = optsHi,
+                correctOptionIndex = (map["correctOptionIndex"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 0,
+                explanationEn = map["explanationEn"]?.toString().orEmpty(),
+                explanationHi = map["explanationHi"]?.toString().orEmpty()
+            )
+        }
+        return VocabQuiz(
+            id = id,
+            title = getString("title").orEmpty(),
+            publishDate = getString("publishDate").orEmpty(),
+            durationMinutes = (getLong("durationMinutes") ?: 10L).toInt(),
+            positiveMarks = getDouble("positiveMarks") ?: 2.0,
+            negativeMarks = getDouble("negativeMarks") ?: 0.5,
+            published = getBoolean("published") ?: false,
+            questions = questions,
+            createdAtMillis = tsMillis(this, "createdAt"),
+            updatedAtMillis = tsMillis(this, "updatedAt")
+        )
+    }
+
+    private fun DocumentSnapshot.toVocabQuizAttempt(): VocabQuizAttempt {
+        val respRaw = get("responses") as? Map<*, *> ?: emptyMap<Any, Any>()
+        val responses = respRaw.entries.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val num = (v as? Number)?.toInt() ?: return@mapNotNull null
+            key to num
+        }.toMap()
+        return VocabQuizAttempt(
+            id = id,
+            quizId = getString("quizId").orEmpty(),
+            quizTitle = getString("quizTitle").orEmpty(),
+            studentId = getString("studentId").orEmpty(),
+            studentName = getString("studentName").orEmpty(),
+            studentEmail = getString("studentEmail").orEmpty(),
+            responses = responses,
+            score = getDouble("score") ?: 0.0,
+            totalMarks = getDouble("totalMarks") ?: 0.0,
+            accuracyPercent = getDouble("accuracyPercent") ?: 0.0,
+            attemptPercent = getDouble("attemptPercent") ?: 0.0,
+            attemptedCount = (getLong("attemptedCount") ?: 0L).toInt(),
+            correctCount = (getLong("correctCount") ?: 0L).toInt(),
+            incorrectCount = (getLong("incorrectCount") ?: 0L).toInt(),
+            unattemptedCount = (getLong("unattemptedCount") ?: 0L).toInt(),
+            timeSpentSeconds = (getLong("timeSpentSeconds") ?: 0L).toInt(),
+            wrongWords = (get("wrongWords") as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            language = getString("language").orEmpty().ifBlank { "ENGLISH" },
+            submittedAtMillis = tsMillis(this, "submittedAt")
+        )
+    }
 
     private fun DocumentSnapshot.toAppNotification(): AppNotification = AppNotification(
         id = id,

@@ -41,12 +41,15 @@ fun AdminPanel(
     mocks: List<MockTest>,
     notes: List<StudyNote>,
     vocabWords: List<VocabWord>,
+    vocabQuizzes: List<VocabQuiz>,
     notices: List<ExamNotice>,
     magazines: List<Magazine>,
     notifications: List<AppNotification>,
     attempts: List<MockAttempt>,
     users: List<UserProfile>,
     isBusy: Boolean,
+    vocabUploadProgress: Float,
+    vocabUploadError: String?,
     onPublishMockJson: (String, () -> Unit) -> Unit,
     onSaveCutoff: (mockId: String, cutoff: String, nearMargin: String) -> Unit,
     onDeleteMock: (String) -> Unit,
@@ -56,13 +59,22 @@ fun AdminPanel(
         fileName: String?, mime: String?, bytes: ByteArray?, onSuccess: () -> Unit
     ) -> Unit,
     onDeleteNote: (StudyNote) -> Unit,
-    onPublishVocab: (word: String, meaning: String, example: String, emoji: String, () -> Unit) -> Unit,
-    onDeleteVocab: (String) -> Unit,
+    onSaveVocab: (
+        editingWord: VocabWord?, word: String, meaningEn: String, meaningHi: String,
+        exampleEn: String, exampleHi: String, synonym: String, antonym: String, trick: String,
+        emoji: String, examTags: List<String>, publishDate: String,
+        imageName: String?, imageMime: String?, imageBytes: ByteArray?, removeOldImage: Boolean,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onDeleteVocab: (VocabWord) -> Unit,
+    onPublishVocabQuizJson: (String, String, () -> Unit) -> Unit,
+    onPublishVocabQuizSingle: (VocabQuiz, () -> Unit) -> Unit,
+    onDeleteVocabQuiz: (String) -> Unit,
     onPublishNotice: (title: String, desc: String, link: String, lastDate: String, () -> Unit) -> Unit,
     onDeleteNotice: (String) -> Unit,
     onPublishMagazine: (title: String, month: String, url: String, fileName: String?, bytes: ByteArray?, () -> Unit) -> Unit,
     onDeleteMagazine: (Magazine) -> Unit,
-    onPublishNotification: (title: String, message: String, category: String, startAt: Long?, endAt: Long?, pinned: Boolean, () -> Unit) -> Unit,
+    onPublishNotification: (title: String, message: String, category: String, startAt: Long?, endAt: Long?, pinned: Boolean, sendPush: Boolean, pushLink: String, () -> Unit) -> Unit,
     onDeleteNotification: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -150,24 +162,20 @@ fun AdminPanel(
             }
 
             AdminSection.VOCAB -> {
-                item { AdminCreateVocabCard(isBusy = isBusy, onPublish = onPublishVocab) }
-                item { SectionHeaderRow("Vocabulary words (${vocabWords.size})") }
-                items(vocabWords, key = { it.id }) { w ->
-                    LavenderCard(contentPadding = 14.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${w.emoji} ${w.word}", style = MaterialTheme.typography.titleSmall, color = BrandText)
-                                Text(w.meaning, style = MaterialTheme.typography.bodySmall, color = BrandMuted)
-                            }
-                            IconButton(onClick = { onDeleteVocab(w.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete word", tint = StatusRed)
-                            }
-                        }
-                    }
+                item {
+                    AdminVocabManagerSection(
+                        vocabWords = vocabWords,
+                        vocabQuizzes = vocabQuizzes,
+                        isBusy = isBusy,
+                        uploadProgress = vocabUploadProgress,
+                        uploadError = vocabUploadError,
+                        onSaveVocab = onSaveVocab,
+                        onDeleteVocab = onDeleteVocab,
+                        onPublishQuizJson = onPublishVocabQuizJson,
+                        onPublishQuizSingle = onPublishVocabQuizSingle,
+                        onDeleteQuiz = onDeleteVocabQuiz,
+                        onToast = onToast
+                    )
                 }
             }
 
@@ -216,7 +224,14 @@ fun AdminPanel(
             }
 
             AdminSection.UPDATES -> {
-                item { AdminCreateNotificationCard(isBusy = isBusy, onPublish = onPublishNotification) }
+                val pushTokenCount = users.sumOf { it.fcmTokens.distinct().size }
+                item {
+                    AdminCreateNotificationCard(
+                        isBusy = isBusy,
+                        pushTokenCount = pushTokenCount,
+                        onPublish = onPublishNotification
+                    )
+                }
                 item { SectionHeaderRow("Notification control (${notifications.size})") }
                 items(notifications, key = { it.id }) { n ->
                     val live = n.isActiveNow()
@@ -428,33 +443,6 @@ private fun AdminCreateNoteCard(
 }
 
 @Composable
-private fun AdminCreateVocabCard(isBusy: Boolean, onPublish: (String, String, String, String, () -> Unit) -> Unit) {
-    var word by remember { mutableStateOf("") }
-    var meaning by remember { mutableStateOf("") }
-    var example by remember { mutableStateOf("") }
-    var emoji by remember { mutableStateOf("📘") }
-    LavenderCard {
-        Text("🔤 Add Vocabulary Word", style = MaterialTheme.typography.titleMedium, color = BrandText)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = word, onValueChange = { if (it.length <= 80) word = it }, label = { Text("Word") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = emoji, onValueChange = { if (it.length <= 8) emoji = it }, label = { Text("Emoji") }, singleLine = true, modifier = Modifier.width(84.dp))
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = meaning, onValueChange = { if (it.length <= 240) meaning = it }, label = { Text("Meaning") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = example, onValueChange = { if (it.length <= 500) example = it }, label = { Text("Example sentence") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
-        GradientPrimaryButton(
-            text = if (isBusy) "Publishing..." else "Publish Word",
-            enabled = !isBusy,
-            onClick = { onPublish(word, meaning, example, emoji) { word = ""; meaning = ""; example = ""; emoji = "📘" } },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 private fun AdminCreateNoticeCard(isBusy: Boolean, onPublish: (String, String, String, String, () -> Unit) -> Unit) {
     var title by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
@@ -543,7 +531,8 @@ private fun AdminCreateMagazineCard(
 @Composable
 private fun AdminCreateNotificationCard(
     isBusy: Boolean,
-    onPublish: (String, String, String, Long?, Long?, Boolean, () -> Unit) -> Unit
+    pushTokenCount: Int,
+    onPublish: (String, String, String, Long?, Long?, Boolean, Boolean, String, () -> Unit) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
@@ -551,6 +540,8 @@ private fun AdminCreateNotificationCard(
     var startStr by remember { mutableStateOf("") }
     var endStr by remember { mutableStateOf("") }
     var pinned by remember { mutableStateOf(false) }
+    var sendPush by remember { mutableStateOf(true) }
+    var pushLink by remember { mutableStateOf("") }
 
     fun parseDate(raw: String): Long? = runCatching {
         if (raw.isBlank()) null
@@ -558,11 +549,15 @@ private fun AdminCreateNotificationCard(
     }.getOrNull()
 
     LavenderCard {
-        Text("🔔 Post an update", style = MaterialTheme.typography.titleMedium, color = BrandText)
+        Text("🔔 Post an update & Push Notification", style = MaterialTheme.typography.titleMedium, color = BrandText)
+        Spacer(Modifier.height(4.dp))
+        Text("Registered student devices: $pushTokenCount", style = MaterialTheme.typography.labelSmall, color = VioletAccent)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(value = title, onValueChange = { if (it.length <= 160) title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = message, onValueChange = { if (it.length <= 1500) message = it }, label = { Text("Message") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = pushLink, onValueChange = { pushLink = it }, label = { Text("Optional link (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NotificationCategory.all.forEach { cat ->
@@ -579,16 +574,22 @@ private fun AdminCreateNotificationCard(
             Checkbox(checked = pinned, onCheckedChange = { pinned = it })
             Text("Pin notification", style = MaterialTheme.typography.bodySmall, color = BrandText)
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = sendPush, onCheckedChange = { sendPush = it })
+            Text("Send phone push notification to all students (via Cloudflare Worker)", style = MaterialTheme.typography.bodySmall, color = BrandText)
+        }
         Spacer(Modifier.height(8.dp))
         GradientPrimaryButton(
-            text = if (isBusy) "Publishing..." else "Publish update",
+            text = if (isBusy) "Sending..." else if (sendPush) "Publish & Send Push" else "Publish update",
             enabled = !isBusy,
             onClick = {
-                onPublish(title, message, category, parseDate(startStr), parseDate(endStr), pinned) {
-                    title = ""; message = ""; startStr = ""; endStr = ""; pinned = false
+                onPublish(title, message, category, parseDate(startStr), parseDate(endStr), pinned, sendPush, pushLink) {
+                    title = ""; message = ""; startStr = ""; endStr = ""; pinned = false; pushLink = ""
                 }
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_send_notification_btn")
         )
     }
 }

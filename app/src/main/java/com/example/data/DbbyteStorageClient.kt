@@ -20,6 +20,13 @@ import java.util.concurrent.TimeUnit
 object DbbyteStorageClient {
     const val DEFAULT_WORKER_URL = "https://mock4u-dbbyte.vanshsharmaji8126.workers.dev"
     const val MAX_FILE_BYTES = 10L * 1024L * 1024L
+    const val MAX_VOCAB_IMAGE_BYTES = 5L * 1024L * 1024L
+
+    data class PushSendResult(
+        val sent: Int,
+        val failed: Int,
+        val deadTokens: List<String>
+    )
 
     private val allowedMimeTypes = setOf("application/pdf", "image/png", "image/jpeg")
 
@@ -65,15 +72,19 @@ object DbbyteStorageClient {
         category: String,
         fileName: String,
         contentType: String,
-        bytes: ByteArray
+        bytes: ByteArray,
+        maxBytes: Long = MAX_FILE_BYTES,
+        onProgress: ((Float) -> Unit)? = null
     ): Result<String> = try {
         val normalizedType = contentType.lowercase()
         require(normalizedType in allowedMimeTypes) {
             "Only PDF, PNG, JPG and JPEG files are allowed."
         }
-        require(bytes.isNotEmpty() && bytes.size.toLong() <= MAX_FILE_BYTES) {
-            "File must be under 10 MB."
+        val maxMb = maxBytes / (1024L * 1024L)
+        require(bytes.isNotEmpty() && bytes.size.toLong() <= maxBytes) {
+            "File must be under $maxMb MB."
         }
+        onProgress?.invoke(0.1f)
         val presign = callWorker(
             path = "/presign-upload",
             body = JSONObject()
@@ -84,12 +95,30 @@ object DbbyteStorageClient {
         )
         val uploadUrl = presign.getString("url")
         val objectKey = presign.getString("objectKey")
+        onProgress?.invoke(0.25f)
+
+        val progressBody = object : okhttp3.RequestBody() {
+            override fun contentType() = normalizedType.toMediaType()
+            override fun contentLength(): Long = bytes.size.toLong()
+            override fun writeTo(sink: okio.BufferedSink) {
+                val total = bytes.size.toLong().coerceAtLeast(1L)
+                var uploaded = 0L
+                val chunkSize = 16 * 1024
+                while (uploaded < bytes.size) {
+                    val end = minOf(uploaded.toInt() + chunkSize, bytes.size)
+                    sink.write(bytes, uploaded.toInt(), end - uploaded.toInt())
+                    uploaded = end.toLong()
+                    val fraction = 0.25f + (uploaded.toFloat() / total.toFloat()) * 0.72f
+                    onProgress?.invoke(fraction.coerceIn(0.25f, 0.98f))
+                }
+            }
+        }
 
         withContext(Dispatchers.IO) {
             val putRequest = Request.Builder()
                 .url(uploadUrl)
                 .addHeader("Content-Type", normalizedType)
-                .put(bytes.toRequestBody(normalizedType.toMediaType()))
+                .put(progressBody)
                 .build()
             httpClient.newCall(putRequest).execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -97,6 +126,7 @@ object DbbyteStorageClient {
                 }
             }
         }
+        onProgress?.invoke(1f)
         Result.success(objectKey)
     } catch (e: CancellationException) {
         throw e
@@ -124,6 +154,52 @@ object DbbyteStorageClient {
             body = JSONObject().put("objectKey", objectKey)
         )
         Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /**
+     * Admin-only secure push broadcast routed through Cloudflare Worker (/send-push).
+     * FCM server credentials live strictly in Cloudflare Worker secrets, never in the app.
+     */
+    suspend fun sendPushNotification(
+        title: String,
+        message: String,
+        link: String,
+        tokens: List<String>
+    ): Result<PushSendResult> = try {
+        val cleanTokens = tokens.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanTokens.isEmpty()) {
+            return Result.success(PushSendResult(sent = 0, failed = 0, deadTokens = emptyList()))
+        }
+        val tokensArr = org.json.JSONArray()
+        cleanTokens.forEach { tokensArr.put(it) }
+        val resp = callWorker(
+            path = "/send-push",
+            body = JSONObject()
+                .put("title", title.trim().take(160))
+                .put("message", message.trim().take(1000))
+                .put("link", link.trim().take(500))
+                .put("tokens", tokensArr)
+        )
+        val deadArr = resp.optJSONArray("deadTokens")
+        val dead = buildList {
+            if (deadArr != null) {
+                for (i in 0 until deadArr.length()) {
+                    val t = deadArr.optString(i, "").trim()
+                    if (t.isNotEmpty()) add(t)
+                }
+            }
+        }
+        Result.success(
+            PushSendResult(
+                sent = resp.optInt("sent", 0),
+                failed = resp.optInt("failed", 0),
+                deadTokens = dead
+            )
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

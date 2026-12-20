@@ -157,4 +157,119 @@ object BulkImportParser {
             }
         }
     }
+
+    /**
+     * Parses a Vocab Quiz JSON object (or direct JSON array of questions).
+     * Every question must include: word, question text, exactly 4 non-blank options,
+     * and a valid correctOptionIndex (0-3) or correctAnswer (A-D).
+     */
+    fun parseVocabQuizJson(rawJson: String, fallbackTitle: String = "Daily Vocab Quiz"): Result<VocabQuiz> = runCatching {
+        val text = rawJson.trim()
+        require(text.isNotEmpty()) { "Paste a valid Vocab Quiz JSON object or array." }
+
+        val title: String
+        val publishDate: String
+        val durationMinutes: Int
+        val positiveMarks: Double
+        val negativeMarks: Double
+        val questionsJson: JSONArray
+
+        if (text.startsWith("[")) {
+            title = fallbackTitle.trim().ifBlank { "Daily Vocab Quiz" }.take(200)
+            publishDate = todayDateIso()
+            durationMinutes = 10
+            positiveMarks = 2.0
+            negativeMarks = 0.5
+            questionsJson = JSONArray(text)
+        } else {
+            val obj = JSONObject(text)
+            title = firstNonBlank(obj, "title", "name").ifBlank { fallbackTitle }.take(200)
+            val rawDate = firstNonBlank(obj, "publishDate", "date")
+            publishDate = if (isValidIsoDate(rawDate)) rawDate else todayDateIso()
+            durationMinutes = obj.optInt("durationMinutes", 10).coerceIn(1, 180)
+            positiveMarks = obj.optDouble("positiveMarks", 2.0).takeIf { !it.isNaN() }?.coerceIn(0.0, 100.0) ?: 2.0
+            negativeMarks = obj.optDouble("negativeMarks", 0.5).takeIf { !it.isNaN() }?.coerceIn(0.0, 100.0) ?: 0.5
+            questionsJson = obj.optJSONArray("questions")
+                ?: throw IllegalArgumentException("Vocab Quiz JSON needs a 'questions' array.")
+        }
+
+        require(questionsJson.length() in 1..100) {
+            "Vocab quiz questions count must be between 1 and 100."
+        }
+
+        val questions = buildList {
+            for (i in 0 until questionsJson.length()) {
+                val qNum = i + 1
+                val q = questionsJson.optJSONObject(i)
+                    ?: throw IllegalArgumentException("Question $qNum: invalid question object.")
+
+                val word = firstNonBlank(q, "word", "vocabWord", "term")
+                if (word.isBlank()) {
+                    throw IllegalArgumentException("Question $qNum: 'word' field is required.")
+                }
+
+                val rawTextEn = firstNonBlank(q, "textEn", "question", "questionEn")
+                val rawTextHi = firstNonBlank(q, "textHi", "questionHi", "question_hi")
+                if (rawTextEn.isBlank() && rawTextHi.isBlank()) {
+                    throw IllegalArgumentException("Question $qNum ($word): question text is required.")
+                }
+                val textEn = rawTextEn.ifBlank { rawTextHi }
+                val textHi = rawTextHi.ifBlank { rawTextEn }
+
+                val rawOptsEn = firstOptionsArray(q, "optionsEn", "options")
+                val rawOptsHi = firstOptionsArray(q, "optionsHi", "options_hi")
+                val validEn = hasFourNonBlank(rawOptsEn)
+                val validHi = hasFourNonBlank(rawOptsHi)
+                if (!validEn && !validHi) {
+                    throw IllegalArgumentException("Question $qNum ($word): exactly 4 non-blank options are required.")
+                }
+                if (rawOptsEn.isNotEmpty() && !validEn) {
+                    throw IllegalArgumentException("Question $qNum ($word): English options must have exactly 4 non-blank items.")
+                }
+                if (rawOptsHi.isNotEmpty() && !validHi) {
+                    throw IllegalArgumentException("Question $qNum ($word): Hindi options must have exactly 4 non-blank items.")
+                }
+                val optsEn = if (validEn) rawOptsEn else rawOptsHi
+                val optsHi = if (validHi) rawOptsHi else rawOptsEn
+
+                val hasExplicitCorrect =
+                    (q.has("correctOptionIndex") && !q.isNull("correctOptionIndex")) ||
+                        (q.has("correctAnswer") && !q.isNull("correctAnswer"))
+                if (!hasExplicitCorrect) {
+                    throw IllegalArgumentException("Question $qNum ($word): 'correctOptionIndex' (0-3) is required.")
+                }
+                val correctIdx = parseCorrectIndex(q, qNum)
+
+                val rawExplEn = firstNonBlank(q, "explanationEn", "explanation")
+                val rawExplHi = firstNonBlank(q, "explanationHi", "explanation_hi")
+                val explEn = rawExplEn.ifBlank { rawExplHi }
+                val explHi = rawExplHi.ifBlank { rawExplEn }
+
+                val id = firstNonBlank(q, "id").ifBlank { "vq_${qNum}_${UUID.randomUUID().toString().take(6)}" }
+                add(
+                    VocabQuizQuestion(
+                        id = id,
+                        word = word.take(80),
+                        textEn = textEn,
+                        textHi = textHi,
+                        optionsEn = optsEn,
+                        optionsHi = optsHi,
+                        correctOptionIndex = correctIdx,
+                        explanationEn = explEn,
+                        explanationHi = explHi
+                    )
+                )
+            }
+        }
+
+        VocabQuiz(
+            title = title,
+            publishDate = publishDate,
+            durationMinutes = durationMinutes,
+            positiveMarks = positiveMarks,
+            negativeMarks = negativeMarks,
+            published = true,
+            questions = questions
+        )
+    }
 }

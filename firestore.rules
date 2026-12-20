@@ -128,6 +128,8 @@ service cloud.firestore {
         && data.onboardingCompleted is bool
         && optStringList(data, 'bookmarkedNoteIds', 300)
         && optStringList(data, 'readNotificationIds', 500)
+        && optStringList(data, 'weakVocabWords', 300)
+        && optStringList(data, 'fcmTokens', 20)
         && isPastTimestamp(data.createdAt)
         && isPastTimestamp(data.updatedAt);
     }
@@ -236,14 +238,87 @@ service cloud.firestore {
       return data.word is string
         && data.word.size() >= 1 && data.word.size() <= 80
         && data.meaning is string
-        && data.meaning.size() >= 1 && data.meaning.size() <= 240
+        && data.meaning.size() >= 1 && data.meaning.size() <= 300
         && data.example is string
-        && data.example.size() >= 1 && data.example.size() <= 500
+        && data.example.size() >= 1 && data.example.size() <= 600
+        && optString(data, 'meaningEn', 300)
+        && optString(data, 'meaningHi', 300)
+        && optString(data, 'exampleEn', 600)
+        && optString(data, 'exampleHi', 600)
+        && optString(data, 'synonym', 200)
+        && optString(data, 'antonym', 200)
+        && optString(data, 'trick', 300)
         && optString(data, 'emoji', 32)
+        && optStringList(data, 'examTags', 10)
+        && optString(data, 'publishDate', 20)
+        && optString(data, 'objectKey', 300)
+        && optString(data, 'storagePath', 300)
+        && optString(data, 'fileName', 200)
+        && optString(data, 'fileType', 40)
+        && optNumber(data, 'fileSize', 0, 10485760)
         && data.published is bool
         && optPastTimestamp(data, 'createdAt')
         && optPastTimestamp(data, 'updatedAt')
+        && data.keys().size() <= 30;
+    }
+
+    function isValidVocabQuiz(data) {
+      return data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && data.questions is list && data.questions.size() <= 100
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.published is bool
+        && optString(data, 'publishDate', 20)
+        && optNumber(data, 'durationMinutes', 1, 180)
+        && optNumber(data, 'positiveMarks', 0, 100)
+        && optNumber(data, 'negativeMarks', 0, 100)
+        && optPastTimestamp(data, 'createdAt')
+        && optPastTimestamp(data, 'updatedAt')
         && data.keys().size() <= 20;
+    }
+
+    function isValidVocabAttempt(data) {
+      return data.quizId is string
+        && data.quizId.size() >= 1 && data.quizId.size() <= 200
+        && data.quizTitle is string && data.quizTitle.size() <= 200
+        && data.studentId is string
+        && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.studentName is string && data.studentName.size() <= 200
+        && data.studentEmail is string && data.studentEmail.size() <= 254
+        && data.responses is map && data.responses.size() <= 100
+        && data.score is number && data.score >= -10000 && data.score <= 10000
+        && data.totalMarks is number
+        && data.totalMarks >= 0 && data.totalMarks <= 10000
+        && data.accuracyPercent is number
+        && data.accuracyPercent >= 0 && data.accuracyPercent <= 100
+        && optNumber(data, 'attemptPercent', 0, 100)
+        && data.attemptedCount is int
+        && data.attemptedCount >= 0 && data.attemptedCount <= 200
+        && data.correctCount is int
+        && data.correctCount >= 0 && data.correctCount <= 200
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0 && data.incorrectCount <= 200
+        && data.unattemptedCount is int
+        && data.unattemptedCount >= 0 && data.unattemptedCount <= 200
+        && data.timeSpentSeconds is int
+        && data.timeSpentSeconds >= 0 && data.timeSpentSeconds <= 86400
+        && optStringList(data, 'wrongWords', 100)
+        && optString(data, 'language', 20)
+        && isPastTimestamp(data.submittedAt);
+    }
+
+    function isValidVocabScore(data, scoreId) {
+      return data.keys().hasOnly(
+               ['quizId', 'studentId', 'score', 'totalMarks', 'submittedAt'])
+        && data.quizId is string
+        && data.quizId.size() >= 1 && data.quizId.size() <= 200
+        && data.studentId is string
+        && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && scoreId == data.quizId + '_' + data.studentId
+        && data.score is number && data.score >= -10000 && data.score <= 10000
+        && data.totalMarks is number
+        && data.totalMarks >= 0 && data.totalMarks <= 10000
+        && isPastTimestamp(data.submittedAt);
     }
 
     function isValidNotice(data) {
@@ -301,6 +376,7 @@ service cloud.firestore {
              'userId', 'email', 'role', 'fullName', 'phone', 'targetExam',
              'preferredLanguage', 'cityState', 'onboardingCompleted',
              'bookmarkedNoteIds', 'readNotificationIds',
+             'weakVocabWords', 'fcmTokens',
              'createdAt', 'updatedAt'])
         && (
           isAdmin()
@@ -331,7 +407,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
                  'fullName', 'phone', 'targetExam', 'preferredLanguage',
                  'cityState', 'onboardingCompleted', 'bookmarkedNoteIds',
-                 'readNotificationIds', 'updatedAt'])
+                 'readNotificationIds', 'weakVocabWords', 'fcmTokens',
+                 'updatedAt'])
           )
         );
 
@@ -360,6 +437,39 @@ service cloud.firestore {
       allow get, list: if signedIn()
         && (isAdmin() || existing().get('published', false) == true);
       allow create, update: if isAdmin() && isValidVocabWord(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /vocabQuizzes/{quizId} {
+      allow get, list: if signedIn()
+        && (isAdmin() || existing().get('published', false) == true);
+      allow create, update: if isAdmin() && isValidVocabQuiz(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /vocabAttempts/{attemptId} {
+      allow get, list: if signedIn()
+        && (isAdmin() || existing().get('studentId', '') == request.auth.uid);
+
+      allow create: if signedIn()
+        && incoming().studentId == request.auth.uid
+        && isValidVocabAttempt(incoming());
+
+      allow update: if isAdmin() && isValidVocabAttempt(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /vocabScores/{scoreId} {
+      allow get, list: if signedIn();
+
+      allow create: if isValidVocabScore(incoming(), scoreId)
+        && (isAdmin() || incoming().studentId == request.auth.uid);
+
+      allow update: if isValidVocabScore(incoming(), scoreId)
+        && (isAdmin()
+            || (existing().get('studentId', '') == request.auth.uid
+                && incoming().studentId == request.auth.uid));
+
       allow delete: if isAdmin();
     }
 

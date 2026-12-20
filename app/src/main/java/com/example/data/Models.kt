@@ -124,6 +124,8 @@ data class UserProfile(
     val onboardingCompleted: Boolean = false,
     val bookmarkedNoteIds: List<String> = emptyList(),
     val readNotificationIds: List<String> = emptyList(),
+    val weakVocabWords: List<String> = emptyList(),
+    val fcmTokens: List<String> = emptyList(),
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 )
@@ -268,11 +270,132 @@ data class VocabWord(
     val id: String = "",
     val word: String = "",
     val meaning: String = "",
+    val meaningEn: String = "",
+    val meaningHi: String = "",
     val example: String = "",
+    val exampleEn: String = "",
+    val exampleHi: String = "",
+    val synonym: String = "",
+    val antonym: String = "",
+    val trick: String = "",
     val emoji: String = "📘",
+    val examTags: List<String> = emptyList(),
+    val publishDate: String = "",
+    val objectKey: String = "",
+    val storagePath: String = "",
+    val fileName: String = "",
+    val fileType: String = "",
+    val fileSize: Long = 0L,
     val published: Boolean = true,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
+) {
+    val dbbyteKey: String get() = objectKey.ifBlank { storagePath }
+    val displayMeaningEn: String get() = meaningEn.ifBlank { meaning }
+    val displayMeaningHi: String get() = meaningHi.ifBlank { meaningEn.ifBlank { meaning } }
+    val displayExampleEn: String get() = exampleEn.ifBlank { example }
+    val displayExampleHi: String get() = exampleHi.ifBlank { exampleEn.ifBlank { example } }
+    val effectiveDate: String get() = publishDate.ifBlank {
+        if (createdAtMillis > 0L) formatDateIso(createdAtMillis) else todayDateIso()
+    }
+}
+
+object VocabExamTags {
+    val all = listOf("SSC", "CDS", "NDA", "Bank", "Railway")
+}
+
+data class VocabQuizQuestion(
+    val id: String = "",
+    val word: String = "",
+    val textEn: String = "",
+    val textHi: String = "",
+    val optionsEn: List<String> = listOf("", "", "", ""),
+    val optionsHi: List<String> = emptyList(),
+    val correctOptionIndex: Int = 0,
+    val explanationEn: String = "",
+    val explanationHi: String = "",
+    val isSpacedRepetition: Boolean = false
+) {
+    fun toQuestion(): Question = Question(
+        id = id,
+        subject = word.ifBlank { "Vocab" },
+        topic = if (isSpacedRepetition) "Revision" else "Vocab Quiz",
+        textEn = textEn,
+        textHi = textHi,
+        optionsEn = optionsEn,
+        optionsHi = optionsHi,
+        correctOptionIndex = correctOptionIndex,
+        explanationEn = explanationEn,
+        explanationHi = explanationHi
+    )
+}
+
+data class VocabQuiz(
+    val id: String = "",
+    val title: String = "",
+    val publishDate: String = "",
+    val durationMinutes: Int = 10,
+    val positiveMarks: Double = 2.0,
+    val negativeMarks: Double = 0.5,
+    val published: Boolean = true,
+    val questions: List<VocabQuizQuestion> = emptyList(),
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    val totalMarks: Double get() = questions.size * positiveMarks
+}
+
+data class VocabQuizAttempt(
+    val id: String = "",
+    val quizId: String = "",
+    val quizTitle: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val studentEmail: String = "",
+    val responses: Map<String, Int> = emptyMap(),
+    val score: Double = 0.0,
+    val totalMarks: Double = 0.0,
+    val accuracyPercent: Double = 0.0,
+    val attemptPercent: Double = 0.0,
+    val attemptedCount: Int = 0,
+    val correctCount: Int = 0,
+    val incorrectCount: Int = 0,
+    val unattemptedCount: Int = 0,
+    val timeSpentSeconds: Int = 0,
+    val wrongWords: List<String> = emptyList(),
+    val language: String = "ENGLISH",
+    val submittedAtMillis: Long = 0L
+)
+
+data class ActiveVocabQuizSession(
+    val quiz: VocabQuiz,
+    val language: LanguagePreference = LanguagePreference.ENGLISH,
+    val currentIndex: Int = 0,
+    val answers: Map<String, Int> = emptyMap(),
+    val marked: Set<String> = emptySet(),
+    val visited: Set<String> = emptySet(),
+    val startedAtMillis: Long = System.currentTimeMillis(),
+    val secondsLeft: Int = (quiz.durationMinutes.coerceAtLeast(1)) * 60,
+    val isRetryWeakOnly: Boolean = false
+) {
+    fun statusOf(q: VocabQuizQuestion): QuestionPaletteStatus {
+        val ans = answers.containsKey(q.id)
+        val mk = q.id in marked
+        return when {
+            ans && mk -> QuestionPaletteStatus.ANSWERED_AND_MARKED
+            mk -> QuestionPaletteStatus.MARKED
+            ans -> QuestionPaletteStatus.ANSWERED
+            q.id in visited -> QuestionPaletteStatus.NOT_ANSWERED
+            else -> QuestionPaletteStatus.NOT_VISITED
+        }
+    }
+}
+
+data class ActiveVocabQuizResult(
+    val attempt: VocabQuizAttempt,
+    val quiz: VocabQuiz,
+    val autoSubmitted: Boolean,
+    val comparison: ScoreComparison?
 )
 
 data class ExamNotice(
@@ -380,3 +503,13 @@ fun parseDateStringToDisplay(dateStr: String): String {
         dateStr
     }
 }
+
+fun formatDateIso(millis: Long): String {
+    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+    return fmt.format(java.util.Date(millis))
+}
+
+fun todayDateIso(): String = formatDateIso(System.currentTimeMillis())
+
+fun isValidIsoDate(dateStr: String): Boolean =
+    Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(dateStr.trim())

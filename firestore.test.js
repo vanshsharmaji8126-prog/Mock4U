@@ -329,3 +329,142 @@ test("Attempts with analytics maps & scores collection enforce isolation and ran
   // Signed-in peer CAN read scores for rank/percentile
   await assertSucceeds(bob.collection("scores").where("mockId", "==", "mock-1").get());
 });
+
+test("Extended vocabWords, vocabQuizzes, vocabAttempts, vocabScores, and pushTokens enforce access control", async () => {
+  const admin = adminDb();
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL);
+  const bob = studentDb(BOB_UID, BOB_EMAIL);
+
+  await assertSucceeds(
+    admin.collection("vocabWords").doc("v-rich").set({
+      word: "Ubiquitous",
+      meaning: "Present everywhere",
+      meaningEn: "Present everywhere",
+      meaningHi: "सर्वव्यापी",
+      example: "Smartphones are ubiquitous.",
+      exampleEn: "Smartphones are ubiquitous.",
+      exampleHi: "स्मार्टफोन सर्वव्यापी हैं।",
+      synonym: "Omnipresent",
+      antonym: "Rare",
+      trick: "Ubi = everywhere",
+      emoji: "🌍",
+      examTags: ["SSC", "CDS"],
+      publishDate: "2026-12-20",
+      objectKey: "materials/abc-vocab.png",
+      storagePath: "materials/abc-vocab.png",
+      fileName: "vocab.png",
+      fileType: "image/png",
+      fileSize: 20480,
+      published: true,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+  await assertFails(alice.collection("vocabWords").doc("v-rich").update({ word: "Hacked" }));
+
+  // Vocab quiz
+  await assertSucceeds(
+    admin.collection("vocabQuizzes").doc("vq1").set({
+      title: "Daily Vocab Quiz",
+      publishDate: "2026-12-20",
+      durationMinutes: 10,
+      positiveMarks: 2,
+      negativeMarks: 0.5,
+      published: true,
+      questions: [
+        {
+          id: "vq_1",
+          word: "Ubiquitous",
+          textEn: "Choose synonym of Ubiquitous",
+          textHi: "Ubiquitous का समानार्थी चुनें",
+          optionsEn: ["Rare", "Omnipresent", "Tiny", "Slow"],
+          optionsHi: ["दुर्लभ", "सर्वव्यापी", "छोटा", "धीमा"],
+          correctOptionIndex: 1,
+          explanationEn: "Ubiquitous means present everywhere.",
+          explanationHi: "Ubiquitous का अर्थ सर्वव्यापी होता है।",
+        },
+      ],
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+  await assertSucceeds(alice.collection("vocabQuizzes").where("published", "==", true).get());
+  await assertFails(alice.collection("vocabQuizzes").doc("vq1").delete());
+
+  // Vocab attempt isolation
+  await assertSucceeds(
+    alice.collection("vocabAttempts").doc("va1").set({
+      quizId: "vq1",
+      quizTitle: "Daily Vocab Quiz",
+      studentId: ALICE_UID,
+      studentName: "Alice",
+      studentEmail: ALICE_EMAIL,
+      responses: { vq_1: 1 },
+      score: 2,
+      totalMarks: 2,
+      accuracyPercent: 100,
+      attemptPercent: 100,
+      attemptedCount: 1,
+      correctCount: 1,
+      incorrectCount: 0,
+      unattemptedCount: 0,
+      timeSpentSeconds: 20,
+      wrongWords: [],
+      language: "ENGLISH",
+      submittedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bob.collection("vocabAttempts").doc("va1").get());
+  await assertSucceeds(alice.collection("vocabAttempts").where("studentId", "==", ALICE_UID).get());
+
+  // Vocab scores rank read
+  await assertSucceeds(
+    alice.collection("vocabScores").doc(`vq1_${ALICE_UID}`).set({
+      quizId: "vq1",
+      studentId: ALICE_UID,
+      score: 2,
+      totalMarks: 2,
+      submittedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(bob.collection("vocabScores").where("quizId", "==", "vq1").get());
+  await assertFails(
+    bob.collection("vocabScores").doc(`vq1_${ALICE_UID}`).set({
+      quizId: "vq1",
+      studentId: ALICE_UID,
+      score: 0,
+      totalMarks: 2,
+      submittedAt: pastDate(500),
+    })
+  );
+
+  // User weakVocabWords & fcmTokens self-update allowed
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: ALICE_EMAIL,
+      role: "STUDENT",
+      fullName: "Alice",
+      targetExam: "SSC",
+      preferredLanguage: "BILINGUAL",
+      onboardingCompleted: true,
+      weakVocabWords: ["Ubiquitous"],
+      fcmTokens: ["tok_abc"],
+      createdAt: pastDate(10000),
+      updatedAt: pastDate(10000),
+    })
+  );
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      weakVocabWords: [],
+      fcmTokens: ["tok_xyz"],
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).update({
+      fcmTokens: ["spoof"],
+      updatedAt: pastDate(500),
+    })
+  );
+});

@@ -9,8 +9,9 @@ const ENDPOINT = 'https://s3.dbbyte.com';
 const REGION = 'auto'; // DBByte region — do not change to us-east-1
 const MAX_SIZE = 10 * 1024 * 1024;
 const ALLOWED = { 'application/pdf': ['pdf'], 'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg'] };
-const CATEGORIES = ['notes', 'magazines', 'materials'];
+const CATEGORIES = ['notes', 'magazines', 'materials', 'vocab'];
 let jwksCache = null;
+let fcmTokenCache = { token: null, exp: 0 };
 
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -56,7 +57,7 @@ export function safeKey(category, fileName) {
   const clean = String(fileName).replace(/[^A-Za-z0-9.\-_]/g, '_').replace(/\.{2,}/g, '.').slice(-80);
   return `${category}/${crypto.randomUUID().replaceAll('-', '').slice(0, 18)}-${clean}`;
 }
-const validKey = k => typeof k === 'string' && /^(notes|magazines|materials)\/[A-Za-z0-9.\-_]+$/.test(k) && !k.includes('..');
+const validKey = k => typeof k === 'string' && /^(notes|magazines|materials|vocab)\/[A-Za-z0-9.\-_]+$/.test(k) && !k.includes('..');
 
 async function verifyFirebaseToken(token, projectId) {
   const [h, p, s] = token.split('.');
@@ -75,14 +76,49 @@ async function verifyFirebaseToken(token, projectId) {
   return payload;
 }
 
+function b64url(bytesOrStr) {
+  const bytes = typeof bytesOrStr === 'string' ? enc.encode(bytesOrStr) : new Uint8Array(bytesOrStr);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function getFcmAccessToken(serviceAccountJson) {
+  if (fcmTokenCache.token && Date.now() < fcmTokenCache.exp - 60000) return fcmTokenCache.token;
+  const sa = typeof serviceAccountJson === 'string' ? JSON.parse(serviceAccountJson) : serviceAccountJson;
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  }));
+  const unsigned = `${header}.${claim}`;
+  const pem = sa.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s+/g, '');
+  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(unsigned));
+  const jwt = `${unsigned}.${b64url(sig)}`;
+  const resp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`,
+  });
+  const data = await resp.json();
+  if (!resp.ok || !data.access_token) throw new Error(data.error_description || data.error || 'OAuth2 token failed');
+  fcmTokenCache = { token: data.access_token, exp: Date.now() + (data.expires_in || 3600) * 1000 };
+  return { token: data.access_token, projectId: sa.project_id };
+}
+
 export default {
   async fetch(request, env) {
-    const origin = env.ALLOWED_ORIGIN || 'https://gen-lang-client-0250046483.web.app';
+    const origin = env.ALLOWED_ORIGIN || 'https://mock4u-prep-c0086.web.app';
     const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
     const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
     if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
-    if (!env.DBBYTE_ACCESS_KEY_ID || !env.DBBYTE_SECRET_ACCESS_KEY) return json({ error: 'DBByte secrets not configured on server' }, 500);
     let user;
     try {
       const token = (request.headers.get('Authorization') || '').replace('Bearer ', '');
@@ -94,6 +130,50 @@ export default {
     const body = await request.json().catch(() => ({}));
     const path = new URL(request.url).pathname;
     try {
+      if (path === '/send-push') {
+        if (!isAdmin) return json({ error: 'Admin only' }, 403);
+        if (!env.FCM_SERVICE_ACCOUNT_JSON) return json({ error: 'FCM_SERVICE_ACCOUNT_JSON secret not configured on Cloudflare Worker' }, 500);
+        const title = String(body.title || '').trim().slice(0, 160);
+        const message = String(body.message || '').trim().slice(0, 1000);
+        const rawLink = String(body.link || '').trim().slice(0, 500);
+        const link = /^https?:\/\/.+/.test(rawLink) ? rawLink : '';
+        const tokens = Array.isArray(body.tokens) ? [...new Set(body.tokens.map(t => String(t || '').trim()).filter(Boolean))].slice(0, 500) : [];
+        if (!title || !message) return json({ error: 'Title and message are required' }, 400);
+        if (!tokens.length) return json({ sent: 0, failed: 0, deadTokens: [] });
+        const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON);
+        const auth = await getFcmAccessToken(sa);
+        const accessToken = typeof auth === 'string' ? auth : auth.token;
+        const projectId = sa.project_id || env.FIREBASE_PROJECT_ID;
+        const fcmUrl = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
+        let sent = 0, failed = 0;
+        const deadTokens = [];
+        for (const tok of tokens) {
+          const r = await fetch(fcmUrl, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: {
+                token: tok,
+                notification: { title, body: message },
+                data: { title, body: message, ...(link ? { link } : {}) },
+                android: { priority: 'high', notification: { channel_id: 'mock4u_updates' } },
+              },
+            }),
+          });
+          if (r.ok) {
+            sent++;
+          } else {
+            failed++;
+            const errBody = await r.json().catch(() => ({}));
+            const codes = JSON.stringify(errBody);
+            if (r.status === 404 || codes.includes('UNREGISTERED') || codes.includes('INVALID_ARGUMENT')) {
+              deadTokens.push(tok);
+            }
+          }
+        }
+        return json({ sent, failed, deadTokens });
+      }
+      if (!env.DBBYTE_ACCESS_KEY_ID || !env.DBBYTE_SECRET_ACCESS_KEY) return json({ error: 'DBByte secrets not configured on server' }, 500);
       if (path === '/presign-upload') {
         if (!isAdmin) return json({ error: 'Admin only' }, 403);
         const err = validateUpload(body);

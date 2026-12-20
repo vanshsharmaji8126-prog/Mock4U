@@ -1,12 +1,16 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +73,19 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     var authBusy by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var hasNotifPerm by remember { mutableStateOf(Mock4UMessagingService.hasNotificationPermission(context)) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPerm = granted
+        if (granted) {
+            vm.registerCurrentFcmToken()
+            vm.showToast("Notifications chalu ho gaye! Ab aapko har update milega.")
+        } else {
+            vm.dismissPushPrompt()
+            vm.showToast("Notifications band hain. Baad me enable kar sakte hain.")
+        }
+    }
 
     fun openExternalUrl(url: String) {
         if (!isSafeHttpUrl(url)) {
@@ -187,6 +204,25 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
             state.activeResult != null -> ResultAnalyticsScreen(
                 result = state.activeResult!!,
                 onBackHome = vm::closeResult
+            )
+
+            state.activeVocabQuiz != null -> VocabQuizPlayerScreen(
+                session = state.activeVocabQuiz!!,
+                candidateName = state.profile?.fullName ?: "Candidate",
+                onSelectAnswer = vm::vocabQuizSelectAnswer,
+                onClearResponse = vm::vocabQuizClearResponse,
+                onToggleLanguage = vm::vocabQuizToggleLanguage,
+                onGoToQuestion = vm::vocabQuizGoTo,
+                onSaveNext = vm::vocabQuizSaveAndNext,
+                onMarkNext = vm::vocabQuizMarkAndNext,
+                onSubmit = { vm.submitVocabQuiz(autoSubmitted = false) },
+                onExit = vm::cancelVocabQuiz
+            )
+
+            state.activeVocabResult != null -> VocabQuizResultScreen(
+                result = state.activeVocabResult!!,
+                onRetryWrongWords = vm::retryWrongWords,
+                onBackToVocab = vm::closeVocabQuizResult
             )
 
             else -> {
@@ -362,6 +398,54 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
                             }
                         }
 
+                        // Gentle in-app Hindi notification prompt (NOT on first launch screen)
+                        if (
+                            !hasNotifPerm &&
+                            !state.pushPromptDismissed &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            (state.currentTab == AppTab.VOCAB || state.currentTab == AppTab.NOTIFICATIONS || state.showBellPanel)
+                        ) {
+                            Surface(
+                                color = BrandPanelSoft,
+                                border = BorderStroke(1.dp, VioletAccent.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Default.NotificationsActive, contentDescription = "Enable notifications", tint = VioletDeep)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Updates phone par paayein", style = MaterialTheme.typography.titleSmall, color = BrandText)
+                                        Text(
+                                            "Naye mock test, aaj ke 10 vocab words aur exam alerts seedhe phone par paane ke liye notification allow karein.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandMuted
+                                        )
+                                    }
+                                    TextButton(onClick = vm::dismissPushPrompt, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text("Baad me", color = BrandMuted)
+                                    }
+                                    Button(
+                                        onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = VioletDeep, contentColor = BrandWhite),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("allow_push_notifications_btn")
+                                    ) {
+                                        Text("Allow")
+                                    }
+                                }
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -400,17 +484,19 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
 
                             AppTab.VOCAB -> VocabBoosterScreen(
                                 words = state.vocabWords,
+                                quizzes = state.vocabQuizzes,
+                                attempts = state.vocabAttempts,
+                                weakWords = state.profile?.weakVocabWords.orEmpty(),
+                                selectedDate = state.selectedVocabDate,
                                 currentIndex = state.vocabIndex,
-                                quizActive = state.vocabQuizActive,
-                                quizQuestion = state.vocabQuizQuestion,
-                                quizAnswers = state.vocabQuizAnswers,
+                                imageUrlCache = state.vocabImageUrlCache,
+                                onSelectDate = vm::selectVocabDate,
+                                onEnsureImageUrl = vm::ensureVocabImageUrl,
                                 onPrev = vm::vocabPrev,
                                 onNext = vm::vocabNext,
-                                onSelectQuizAnswer = vm::vocabSelectAnswer,
-                                onQuizPrev = vm::vocabQuizPrev,
-                                onQuizNext = vm::vocabQuizNext,
-                                onRestart = vm::vocabRestart,
-                                onRetryQuiz = vm::vocabRetryQuiz
+                                onStartQuiz = { qz -> vm.startVocabQuiz(qz, isRetryWeakOnly = false) },
+                                onStartAutoQuiz = vm::startAutoVocabQuiz,
+                                onRetryWeakWords = vm::retryWrongWords
                             )
 
                             AppTab.MAGAZINES -> MagazinesScreen(
@@ -464,19 +550,25 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
                                     mocks = state.mockTests,
                                     notes = state.notes,
                                     vocabWords = state.vocabWords,
+                                    vocabQuizzes = state.vocabQuizzes,
                                     notices = state.notices,
                                     magazines = state.magazines,
                                     notifications = state.notifications,
                                     attempts = state.attempts,
                                     users = state.allUsers,
                                     isBusy = state.isBusy,
+                                    vocabUploadProgress = state.vocabUploadProgress,
+                                    vocabUploadError = state.vocabUploadError,
                                     onPublishMockJson = vm::publishMockFromJson,
                                     onSaveCutoff = vm::saveMockCutoff,
                                     onDeleteMock = vm::deleteMock,
                                     onPublishNote = vm::publishNote,
                                     onDeleteNote = vm::deleteNote,
-                                    onPublishVocab = vm::publishVocab,
+                                    onSaveVocab = vm::saveVocabWord,
                                     onDeleteVocab = vm::deleteVocab,
+                                    onPublishVocabQuizJson = vm::publishVocabQuizFromJson,
+                                    onPublishVocabQuizSingle = vm::publishVocabQuiz,
+                                    onDeleteVocabQuiz = vm::deleteVocabQuiz,
                                     onPublishNotice = vm::publishNotice,
                                     onDeleteNotice = vm::deleteNotice,
                                     onPublishMagazine = vm::publishMagazine,

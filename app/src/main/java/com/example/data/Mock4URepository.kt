@@ -24,7 +24,19 @@ interface Mock4URepository {
 
     suspend fun getVocabWords(isAdmin: Boolean): Result<List<VocabWord>>
     suspend fun createVocabWord(word: VocabWord): Result<String>
-    suspend fun deleteVocabWord(wordId: String): Result<Unit>
+    suspend fun updateVocabWord(word: VocabWord): Result<Unit>
+    suspend fun deleteVocabWord(word: VocabWord): Result<Unit>
+
+    suspend fun getVocabQuizzes(isAdmin: Boolean): Result<List<VocabQuiz>>
+    suspend fun createVocabQuiz(quiz: VocabQuiz): Result<String>
+    suspend fun deleteVocabQuiz(quizId: String): Result<Unit>
+
+    suspend fun getVocabAttempts(userId: String, isAdmin: Boolean): Result<List<VocabQuizAttempt>>
+    suspend fun submitVocabAttemptAndCompare(attempt: VocabQuizAttempt): Result<ScoreComparison?>
+    suspend fun updateWeakVocabWords(userId: String, words: List<String>): Result<List<String>>
+
+    suspend fun addFcmToken(userId: String, token: String): Result<Unit>
+    suspend fun removeDeadFcmTokens(deadTokens: List<String>, users: List<UserProfile>): Result<Unit>
 
     suspend fun getNotifications(): Result<List<AppNotification>>
     suspend fun createNotification(notification: AppNotification): Result<String>

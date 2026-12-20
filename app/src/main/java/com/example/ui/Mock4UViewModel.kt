@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.*
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +57,8 @@ data class Mock4UUiState(
     val mockTests: List<MockTest> = emptyList(),
     val notes: List<StudyNote> = emptyList(),
     val vocabWords: List<VocabWord> = emptyList(),
+    val vocabQuizzes: List<VocabQuiz> = emptyList(),
+    val vocabAttempts: List<VocabQuizAttempt> = emptyList(),
     val notifications: List<AppNotification> = emptyList(),
     val notices: List<ExamNotice> = emptyList(),
     val magazines: List<Magazine> = emptyList(),
@@ -68,9 +72,15 @@ data class Mock4UUiState(
 
     // Vocab Booster state
     val vocabIndex: Int = 0,
-    val vocabQuizActive: Boolean = false,
-    val vocabQuizQuestion: Int = 0,
-    val vocabQuizAnswers: Map<Int, Int> = emptyMap(),
+    val selectedVocabDate: String? = null,
+    val vocabImageUrlCache: Map<String, String> = emptyMap(),
+    val vocabUploadProgress: Float = 0f,
+    val vocabUploadError: String? = null,
+    val activeVocabQuiz: ActiveVocabQuizSession? = null,
+    val activeVocabResult: ActiveVocabQuizResult? = null,
+
+    // Push permission banner (never shown on first launch screen)
+    val pushPromptDismissed: Boolean = false,
 
     val toastMessage: String? = null,
     val fileOpenUrl: String? = null,
@@ -101,11 +111,13 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<Mock4UUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
+    private var vocabTimerJob: Job? = null
     private var introJob: Job? = null
 
     fun onAuthStateResolved(signedIn: Boolean) {
         if (!signedIn) {
             timerJob?.cancel()
+            vocabTimerJob?.cancel()
             introJob?.cancel()
             _uiState.value = Mock4UUiState(authReady = true, isAuthenticated = false)
             return
@@ -141,6 +153,9 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(profile = profile) }
             refreshAllData()
             checkForAppUpdate(manual = false)
+            if (Mock4UMessagingService.hasNotificationPermission(getApplication())) {
+                registerCurrentFcmToken()
+            }
         }
     }
 
@@ -158,6 +173,8 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
             val mocks = repo.getMockTests(admin).getOrDefault(emptyList())
             val notes = repo.getNotes(admin).getOrDefault(emptyList())
             val vocab = repo.getVocabWords(admin).getOrDefault(emptyList())
+            val vocabQuizzes = repo.getVocabQuizzes(admin).getOrDefault(emptyList())
+            val vocabAttempts = repo.getVocabAttempts(uid, admin).getOrDefault(emptyList())
             val notifsRaw = repo.getNotifications().getOrDefault(emptyList())
             val notices = repo.getNotices().getOrDefault(emptyList())
             val mags = repo.getMagazines().getOrDefault(emptyList())
@@ -169,6 +186,8 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
                     mockTests = mocks,
                     notes = notes,
                     vocabWords = vocab,
+                    vocabQuizzes = vocabQuizzes,
+                    vocabAttempts = vocabAttempts,
                     notifications = notifsRaw,
                     notices = notices,
                     magazines = mags,
@@ -211,6 +230,29 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
     fun clearToast() = _uiState.update { it.copy(toastMessage = null) }
     fun clearFileOpenUrl() = _uiState.update { it.copy(fileOpenUrl = null) }
     fun showToast(msg: String) = _uiState.update { it.copy(toastMessage = msg) }
+    fun dismissPushPrompt() = _uiState.update { it.copy(pushPromptDismissed = true) }
+
+    fun registerCurrentFcmToken() {
+        val uid = Firebase.auth.currentUser?.uid ?: return
+        viewModelScope.launch {
+            runCatching {
+                Mock4UMessagingService.ensureChannel(getApplication())
+                val token = FirebaseMessaging.getInstance().token.await()
+                if (!token.isNullOrBlank()) {
+                    repo.addFcmToken(uid, token)
+                    _uiState.update { st ->
+                        val existing = st.profile?.fcmTokens.orEmpty()
+                        st.copy(
+                            profile = st.profile?.copy(fcmTokens = (existing + token).distinct().takeLast(20)),
+                            pushPromptDismissed = true
+                        )
+                    }
+                }
+            }.onFailure {
+                // Non-fatal on emulators without Play Services or missing FCM setup.
+            }
+        }
+    }
 
     fun dismissUpdateBanner() = _uiState.update { it.copy(updateDismissed = true) }
 
@@ -559,30 +601,356 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---------- Vocab Booster ----------
 
-    fun vocabNext() {
+    fun selectVocabDate(dateIso: String?) {
+        _uiState.update { it.copy(selectedVocabDate = dateIso, vocabIndex = 0) }
+    }
+
+    fun vocabNext(maxSize: Int) {
         val st = _uiState.value
-        val limit = minOf(st.vocabWords.size, 10)
+        val limit = minOf(maxSize, 10).coerceAtLeast(1)
         if (st.vocabIndex < limit - 1) {
             _uiState.update { it.copy(vocabIndex = it.vocabIndex + 1) }
-        } else if (st.vocabWords.size >= 10) {
-            _uiState.update { it.copy(vocabQuizActive = true, vocabQuizQuestion = 0, vocabQuizAnswers = emptyMap()) }
-        } else {
-            showToast("Admin must publish at least 10 vocabulary words to unlock the quiz.")
         }
     }
 
     fun vocabPrev() = _uiState.update { it.copy(vocabIndex = (it.vocabIndex - 1).coerceAtLeast(0)) }
-    fun vocabSelectAnswer(optionIndex: Int) = _uiState.update {
-        val next = it.vocabQuizAnswers + (it.vocabQuizQuestion to optionIndex)
-        it.copy(vocabQuizAnswers = next)
+
+    fun ensureVocabImageUrl(objectKey: String) {
+        val key = objectKey.trim()
+        if (key.isEmpty()) return
+        if (_uiState.value.vocabImageUrlCache.containsKey(key)) return
+        viewModelScope.launch {
+            DbbyteStorageClient.getPresignedDownloadUrl(key).onSuccess { url ->
+                _uiState.update { st -> st.copy(vocabImageUrlCache = st.vocabImageUrlCache + (key to url)) }
+            }
+        }
     }
-    fun vocabQuizNext() = _uiState.update {
-        if (!it.vocabQuizAnswers.containsKey(it.vocabQuizQuestion)) it
-        else it.copy(vocabQuizQuestion = it.vocabQuizQuestion + 1)
+
+    fun startVocabQuiz(quiz: VocabQuiz, isRetryWeakOnly: Boolean = false) {
+        if (quiz.questions.isEmpty()) {
+            showToast("This vocab quiz has no questions yet.")
+            return
+        }
+        val weakSet = _uiState.value.profile?.weakVocabWords?.map { it.lowercase() }?.toSet().orEmpty()
+        val finalQuestions = if (!isRetryWeakOnly && weakSet.isNotEmpty()) {
+            val baseWords = quiz.questions.map { it.word.lowercase() }.toSet()
+            val carryOver = buildCarryOverWeakQuestions(weakSet - baseWords)
+            (quiz.questions + carryOver).take(40)
+        } else {
+            quiz.questions
+        }
+        val effectiveQuiz = quiz.copy(questions = finalQuestions)
+        val firstId = finalQuestions.first().id
+        val session = ActiveVocabQuizSession(
+            quiz = effectiveQuiz,
+            language = _uiState.value.profile?.preferredLanguage
+                ?.takeIf { it == LanguagePreference.HINDI || it == LanguagePreference.ENGLISH }
+                ?: LanguagePreference.ENGLISH,
+            currentIndex = 0,
+            visited = setOf(firstId),
+            startedAtMillis = System.currentTimeMillis(),
+            secondsLeft = effectiveQuiz.durationMinutes.coerceAtLeast(1) * 60,
+            isRetryWeakOnly = isRetryWeakOnly
+        )
+        _uiState.update { it.copy(activeVocabQuiz = session, activeVocabResult = null) }
+        startVocabTimerLoop()
     }
-    fun vocabQuizPrev() = _uiState.update { it.copy(vocabQuizQuestion = (it.vocabQuizQuestion - 1).coerceAtLeast(0)) }
-    fun vocabRestart() = _uiState.update { it.copy(vocabQuizActive = false, vocabIndex = 0) }
-    fun vocabRetryQuiz() = _uiState.update { it.copy(vocabQuizQuestion = 0, vocabQuizAnswers = emptyMap()) }
+
+    private fun buildCarryOverWeakQuestions(missingWeakWordsLower: Set<String>): List<VocabQuizQuestion> {
+        if (missingWeakWordsLower.isEmpty()) return emptyList()
+        val allQuizQs = _uiState.value.vocabQuizzes.flatMap { it.questions }
+        val result = mutableListOf<VocabQuizQuestion>()
+        val used = mutableSetOf<String>()
+        for (weak in missingWeakWordsLower.take(5)) {
+            val existingQ = allQuizQs.firstOrNull { it.word.equals(weak, ignoreCase = true) }
+            if (existingQ != null && used.add(existingQ.word.lowercase())) {
+                result += existingQ.copy(id = "sr_${existingQ.id}", isSpacedRepetition = true)
+            } else {
+                val wordObj = _uiState.value.vocabWords.firstOrNull { it.word.equals(weak, ignoreCase = true) }
+                if (wordObj != null && used.add(wordObj.word.lowercase())) {
+                    buildAutoQuestionForWord(wordObj, _uiState.value.vocabWords, "sr_${wordObj.id}")
+                        ?.let { result += it.copy(isSpacedRepetition = true) }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun buildAutoQuestionForWord(
+        target: VocabWord,
+        pool: List<VocabWord>,
+        id: String
+    ): VocabQuizQuestion? {
+        val distractorsEn = pool
+            .filter { it.id != target.id && it.displayMeaningEn.isNotBlank() && !it.displayMeaningEn.equals(target.displayMeaningEn, true) }
+            .map { it.displayMeaningEn }
+            .distinct()
+            .take(3)
+        if (distractorsEn.size < 3) return null
+        val distractorsHi = pool
+            .filter { it.id != target.id && it.displayMeaningHi.isNotBlank() && !it.displayMeaningHi.equals(target.displayMeaningHi, true) }
+            .map { it.displayMeaningHi }
+            .distinct()
+            .take(3)
+        val seed = kotlin.math.abs(target.word.hashCode()) % 4
+        val optsEn = distractorsEn.toMutableList().apply { add(seed, target.displayMeaningEn) }
+        val optsHi = if (distractorsHi.size == 3 && target.displayMeaningHi.isNotBlank()) {
+            distractorsHi.toMutableList().apply { add(seed, target.displayMeaningHi) }
+        } else optsEn
+        val explEn = buildString {
+            append("${target.word}: ${target.displayMeaningEn}.")
+            if (target.synonym.isNotBlank()) append(" Synonym: ${target.synonym}.")
+            if (target.trick.isNotBlank()) append(" Trick: ${target.trick}")
+        }
+        val explHi = buildString {
+            append("${target.word}: ${target.displayMeaningHi}.")
+            if (target.trick.isNotBlank()) append(" ट्रिक: ${target.trick}")
+        }
+        return VocabQuizQuestion(
+            id = id,
+            word = target.word,
+            textEn = "Choose the correct meaning of '${target.word}':",
+            textHi = "'${target.word}' का सही अर्थ चुनें:",
+            optionsEn = optsEn,
+            optionsHi = optsHi,
+            correctOptionIndex = seed,
+            explanationEn = explEn,
+            explanationHi = explHi
+        )
+    }
+
+    fun startAutoVocabQuiz(preferredWords: List<VocabWord> = emptyList()) {
+        val allWords = _uiState.value.vocabWords
+        val source = preferredWords.ifEmpty { allWords }.take(10)
+        if (allWords.size < 4) {
+            showToast("Kam se kam 4 vocab words publish hone chahiye auto quiz ke liye.")
+            return
+        }
+        val qs = source.mapIndexedNotNull { idx, w ->
+            buildAutoQuestionForWord(w, allWords, "auto_${idx}_${w.id}")
+        }
+        if (qs.isEmpty()) {
+            showToast("Auto quiz ke liye alag meanings wale kam se kam 4 words chahiye.")
+            return
+        }
+        val quiz = VocabQuiz(
+            id = "auto_vocab_${todayDateIso()}",
+            title = "Auto Vocab Quiz (${todayDateIso()})",
+            publishDate = todayDateIso(),
+            durationMinutes = maxOf(5, qs.size),
+            positiveMarks = 2.0,
+            negativeMarks = 0.5,
+            published = true,
+            questions = qs
+        )
+        startVocabQuiz(quiz, isRetryWeakOnly = false)
+    }
+
+    fun retryWrongWords(wrongWords: List<String>) {
+        val clean = wrongWords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) {
+            showToast("No weak words to retry.")
+            return
+        }
+        val allQuizQs = _uiState.value.vocabQuizzes.flatMap { it.questions }
+        val lastQuizQs = _uiState.value.activeVocabResult?.quiz?.questions.orEmpty()
+        val qs = clean.mapIndexedNotNull { idx, word ->
+            val fromLast = lastQuizQs.firstOrNull { it.word.equals(word, ignoreCase = true) }
+            val fromBank = allQuizQs.firstOrNull { it.word.equals(word, ignoreCase = true) }
+            val match = fromLast ?: fromBank
+            if (match != null) {
+                match.copy(id = "retry_${idx}_${match.id}", isSpacedRepetition = true)
+            } else {
+                val wObj = _uiState.value.vocabWords.firstOrNull { it.word.equals(word, ignoreCase = true) }
+                if (wObj != null) buildAutoQuestionForWord(wObj, _uiState.value.vocabWords, "retry_${idx}_${wObj.id}") else null
+            }
+        }
+        if (qs.isEmpty()) {
+            showToast("Could not build retry quiz for those words.")
+            return
+        }
+        val quiz = VocabQuiz(
+            id = "retry_weak_${System.currentTimeMillis()}",
+            title = "Weak Words Revision (${qs.size})",
+            publishDate = todayDateIso(),
+            durationMinutes = maxOf(3, qs.size),
+            positiveMarks = 2.0,
+            negativeMarks = 0.0,
+            published = true,
+            questions = qs
+        )
+        startVocabQuiz(quiz, isRetryWeakOnly = true)
+    }
+
+    private fun startVocabTimerLoop() {
+        vocabTimerJob?.cancel()
+        vocabTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val active = _uiState.value.activeVocabQuiz ?: break
+                val next = active.secondsLeft - 1
+                if (next <= 0) {
+                    submitVocabQuiz(autoSubmitted = true)
+                    break
+                } else {
+                    _uiState.update { it.copy(activeVocabQuiz = it.activeVocabQuiz?.copy(secondsLeft = next)) }
+                }
+            }
+        }
+    }
+
+    fun vocabQuizSelectAnswer(optionIndex: Int) {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        val q = session.quiz.questions.getOrNull(session.currentIndex) ?: return
+        _uiState.update { it.copy(activeVocabQuiz = session.copy(answers = session.answers + (q.id to optionIndex))) }
+    }
+
+    fun vocabQuizClearResponse() {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        val q = session.quiz.questions.getOrNull(session.currentIndex) ?: return
+        _uiState.update {
+            it.copy(
+                activeVocabQuiz = session.copy(
+                    answers = session.answers - q.id,
+                    marked = session.marked - q.id
+                )
+            )
+        }
+    }
+
+    fun vocabQuizToggleLanguage() {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        val next = if (session.language == LanguagePreference.HINDI) LanguagePreference.ENGLISH else LanguagePreference.HINDI
+        _uiState.update { it.copy(activeVocabQuiz = session.copy(language = next)) }
+    }
+
+    fun vocabQuizGoTo(index: Int) {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        val safeIdx = index.coerceIn(0, (session.quiz.questions.size - 1).coerceAtLeast(0))
+        val targetId = session.quiz.questions.getOrNull(safeIdx)?.id
+        val visited = if (targetId != null) session.visited + targetId else session.visited
+        _uiState.update { it.copy(activeVocabQuiz = session.copy(currentIndex = safeIdx, visited = visited)) }
+    }
+
+    fun vocabQuizSaveAndNext() {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        vocabQuizGoTo(session.currentIndex + 1)
+    }
+
+    fun vocabQuizMarkAndNext() {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        val q = session.quiz.questions.getOrNull(session.currentIndex) ?: return
+        val nextIdx = (session.currentIndex + 1).coerceIn(0, (session.quiz.questions.size - 1).coerceAtLeast(0))
+        val targetId = session.quiz.questions.getOrNull(nextIdx)?.id
+        val visited = if (targetId != null) session.visited + targetId else session.visited
+        _uiState.update {
+            it.copy(
+                activeVocabQuiz = session.copy(
+                    currentIndex = nextIdx,
+                    marked = session.marked + q.id,
+                    visited = visited
+                )
+            )
+        }
+    }
+
+    fun cancelVocabQuiz() {
+        vocabTimerJob?.cancel()
+        _uiState.update { it.copy(activeVocabQuiz = null) }
+    }
+
+    fun submitVocabQuiz(autoSubmitted: Boolean = false) {
+        val session = _uiState.value.activeVocabQuiz ?: return
+        vocabTimerJob?.cancel()
+        val quiz = session.quiz
+        val qs = quiz.questions
+        val pos = quiz.positiveMarks
+        val neg = quiz.negativeMarks
+
+        var correct = 0
+        var wrong = 0
+        val wrongWords = mutableListOf<String>()
+        val rightWords = mutableListOf<String>()
+
+        qs.forEach { q ->
+            val ans = session.answers[q.id]
+            when {
+                ans == null -> Unit
+                ans == q.correctOptionIndex -> {
+                    correct++
+                    if (q.word.isNotBlank()) rightWords += q.word.trim()
+                }
+                else -> {
+                    wrong++
+                    if (q.word.isNotBlank()) wrongWords += q.word.trim()
+                }
+            }
+        }
+
+        val attempted = correct + wrong
+        val unattempted = (qs.size - attempted).coerceAtLeast(0)
+        val score = correct * pos - wrong * neg
+        val totalMarks = qs.size * pos
+        val accuracy = if (attempted > 0) (correct.toDouble() / attempted) * 100.0 else 0.0
+        val attemptPct = if (qs.isNotEmpty()) (attempted.toDouble() / qs.size) * 100.0 else 0.0
+        val timeSpent = ((System.currentTimeMillis() - session.startedAtMillis) / 1000L).toInt().coerceAtLeast(0)
+        val user = Firebase.auth.currentUser
+        val profile = _uiState.value.profile
+
+        val attempt = VocabQuizAttempt(
+            id = "local-vq-${System.currentTimeMillis()}",
+            quizId = quiz.id,
+            quizTitle = quiz.title,
+            studentId = user?.uid.orEmpty(),
+            studentName = profile?.fullName ?: user?.displayName ?: "Student",
+            studentEmail = user?.email.orEmpty(),
+            responses = session.answers,
+            score = score,
+            totalMarks = totalMarks,
+            accuracyPercent = accuracy,
+            attemptPercent = attemptPct,
+            attemptedCount = attempted,
+            correctCount = correct,
+            incorrectCount = wrong,
+            unattemptedCount = unattempted,
+            timeSpentSeconds = timeSpent,
+            wrongWords = wrongWords.distinct(),
+            language = session.language.key,
+            submittedAtMillis = System.currentTimeMillis()
+        )
+
+        // Update spaced repetition weak word list locally & in Firestore
+        val prevWeak = profile?.weakVocabWords.orEmpty()
+        val rightLower = rightWords.map { it.lowercase() }.toSet()
+        val nextWeak = (prevWeak.filterNot { it.lowercase() in rightLower } + wrongWords)
+            .distinctBy { it.lowercase() }
+            .take(300)
+
+        _uiState.update {
+            it.copy(
+                activeVocabQuiz = null,
+                activeVocabResult = ActiveVocabQuizResult(attempt, quiz, autoSubmitted, null),
+                vocabAttempts = listOf(attempt) + it.vocabAttempts,
+                profile = it.profile?.copy(weakVocabWords = nextWeak),
+                toastMessage = if (autoSubmitted) "Samay samapt! Vocab quiz submit ho gaya." else "Vocab quiz submitted!"
+            )
+        }
+
+        if (user != null) {
+            viewModelScope.launch {
+                val cmp = repo.submitVocabAttemptAndCompare(attempt).getOrNull()
+                if (cmp != null) {
+                    _uiState.update { st ->
+                        st.copy(activeVocabResult = st.activeVocabResult?.copy(comparison = cmp))
+                    }
+                }
+                repo.updateWeakVocabWords(user.uid, nextWeak)
+                refreshAllData()
+            }
+        }
+    }
+
+    fun closeVocabQuizResult() = _uiState.update { it.copy(activeVocabResult = null) }
 
     // ---------- Admin Operations ----------
 
@@ -746,35 +1114,184 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun publishVocab(word: String, meaning: String, example: String, emoji: String, onSuccess: () -> Unit = {}) {
+    fun saveVocabWord(
+        editingWord: VocabWord?,
+        word: String,
+        meaningEn: String,
+        meaningHi: String,
+        exampleEn: String,
+        exampleHi: String,
+        synonym: String,
+        antonym: String,
+        trick: String,
+        emoji: String,
+        examTags: List<String>,
+        publishDate: String,
+        imageName: String?,
+        imageMimeType: String?,
+        imageBytes: ByteArray?,
+        removeExistingImage: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
         if (!_uiState.value.isAdmin) return
-        if (word.isBlank() || meaning.isBlank() || example.isBlank()) {
+        val w = word.trim()
+        val mEn = meaningEn.trim()
+        val mHi = meaningHi.trim()
+        val exEn = exampleEn.trim()
+        val exHi = exampleHi.trim()
+        if (w.isBlank() || (mEn.isBlank() && mHi.isBlank()) || (exEn.isBlank() && exHi.isBlank())) {
+            _uiState.update { it.copy(vocabUploadError = "Word, kam se kam ek meaning aur example zaroori hai.") }
             showToast("Word, meaning and example are required")
             return
         }
+        val dateIso = publishDate.trim().takeIf { isValidIsoDate(it) } ?: todayDateIso()
+        if (imageBytes != null) {
+            if (imageMimeType !in setOf("image/png", "image/jpeg")) {
+                _uiState.update { it.copy(vocabUploadError = "Sirf PNG ya JPG/JPEG image allowed hai.") }
+                return
+            }
+            if (imageBytes.size.toLong() > DbbyteStorageClient.MAX_VOCAB_IMAGE_BYTES) {
+                _uiState.update { it.copy(vocabUploadError = "Image size max 5 MB hona chahiye.") }
+                return
+            }
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true) }
-            repo.createVocabWord(
-                VocabWord(word = word, meaning = meaning, example = example, emoji = emoji.ifBlank { "📘" })
-            ).onSuccess {
-                _uiState.update { st -> st.copy(isBusy = false, toastMessage = "Vocabulary word published") }
+            _uiState.update { it.copy(isBusy = true, vocabUploadProgress = if (imageBytes != null) 0.05f else 0f, vocabUploadError = null) }
+            try {
+                var objectKey = if (removeExistingImage) "" else editingWord?.dbbyteKey.orEmpty()
+                var fileName = if (removeExistingImage) "" else editingWord?.fileName.orEmpty()
+                var fileType = if (removeExistingImage) "" else editingWord?.fileType.orEmpty()
+                var fileSize = if (removeExistingImage) 0L else editingWord?.fileSize ?: 0L
+                val oldKeyToDelete = if ((removeExistingImage || imageBytes != null) && !editingWord?.dbbyteKey.isNullOrBlank()) {
+                    editingWord?.dbbyteKey.orEmpty()
+                } else ""
+
+                if (imageBytes != null && !imageMimeType.isNullOrBlank()) {
+                    val safeName = "vocab-${(imageName ?: "word.png").ifBlank { "word.png" }}"
+                    val upload = DbbyteStorageClient.uploadFile(
+                        category = "materials",
+                        fileName = safeName,
+                        contentType = imageMimeType,
+                        bytes = imageBytes,
+                        maxBytes = DbbyteStorageClient.MAX_VOCAB_IMAGE_BYTES,
+                        onProgress = { prog ->
+                            _uiState.update { st -> st.copy(vocabUploadProgress = prog) }
+                        }
+                    )
+                    objectKey = upload.getOrThrow()
+                    fileName = safeName
+                    fileType = imageMimeType
+                    fileSize = imageBytes.size.toLong()
+                }
+
+                val model = VocabWord(
+                    id = editingWord?.id.orEmpty(),
+                    word = w,
+                    meaning = mEn.ifBlank { mHi },
+                    meaningEn = mEn,
+                    meaningHi = mHi,
+                    example = exEn.ifBlank { exHi },
+                    exampleEn = exEn,
+                    exampleHi = exHi,
+                    synonym = synonym.trim(),
+                    antonym = antonym.trim(),
+                    trick = trick.trim(),
+                    emoji = emoji.trim().ifBlank { "📘" },
+                    examTags = examTags.distinct(),
+                    publishDate = dateIso,
+                    objectKey = objectKey,
+                    storagePath = objectKey,
+                    fileName = fileName,
+                    fileType = fileType,
+                    fileSize = fileSize,
+                    published = true
+                )
+
+                if (editingWord != null) {
+                    repo.updateVocabWord(model).getOrThrow()
+                } else {
+                    repo.createVocabWord(model).getOrThrow()
+                }
+                if (oldKeyToDelete.isNotBlank() && oldKeyToDelete != objectKey) {
+                    DbbyteStorageClient.deleteFile(oldKeyToDelete)
+                }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        vocabUploadProgress = 0f,
+                        vocabUploadError = null,
+                        toastMessage = if (editingWord != null) "Vocabulary word updated" else "Vocabulary word published"
+                    )
+                }
                 onSuccess()
                 refreshAllData()
-            }.onFailure {
-                _uiState.update { st -> st.copy(isBusy = false, toastMessage = it.localizedMessage ?: "Failed to publish word") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Failed to save word"
+                _uiState.update {
+                    it.copy(isBusy = false, vocabUploadProgress = 0f, vocabUploadError = err, toastMessage = err)
+                }
             }
         }
     }
 
-    fun deleteVocab(wordId: String) {
+    fun deleteVocab(word: VocabWord) {
         if (!_uiState.value.isAdmin) return
         viewModelScope.launch {
-            repo.deleteVocabWord(wordId)
+            _uiState.update { it.copy(isBusy = true) }
+            repo.deleteVocabWord(word)
                 .onSuccess {
-                    showToast("Word deleted")
+                    _uiState.update { st ->
+                        st.copy(
+                            isBusy = false,
+                            vocabImageUrlCache = st.vocabImageUrlCache - word.dbbyteKey,
+                            toastMessage = "Word & image deleted"
+                        )
+                    }
                     refreshAllData()
                 }
-                .onFailure { showToast(it.localizedMessage ?: "Failed to delete word") }
+                .onFailure {
+                    _uiState.update { st -> st.copy(isBusy = false, toastMessage = it.localizedMessage ?: "Failed to delete word") }
+                }
+        }
+    }
+
+    fun publishVocabQuizFromJson(rawJson: String, fallbackTitle: String, onSuccess: () -> Unit = {}) {
+        if (!_uiState.value.isAdmin) return
+        val parsed = BulkImportParser.parseVocabQuizJson(rawJson, fallbackTitle)
+        parsed.onFailure {
+            showToast(it.localizedMessage ?: "Invalid Vocab Quiz JSON")
+            return
+        }
+        publishVocabQuiz(parsed.getOrThrow(), onSuccess)
+    }
+
+    fun publishVocabQuiz(quiz: VocabQuiz, onSuccess: () -> Unit = {}) {
+        if (!_uiState.value.isAdmin) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repo.createVocabQuiz(quiz)
+                .onSuccess {
+                    _uiState.update { st -> st.copy(isBusy = false, toastMessage = "Vocab quiz published!") }
+                    onSuccess()
+                    refreshAllData()
+                }
+                .onFailure {
+                    _uiState.update { st -> st.copy(isBusy = false, toastMessage = it.localizedMessage ?: "Failed to publish quiz") }
+                }
+        }
+    }
+
+    fun deleteVocabQuiz(quizId: String) {
+        if (!_uiState.value.isAdmin) return
+        viewModelScope.launch {
+            repo.deleteVocabQuiz(quizId)
+                .onSuccess {
+                    showToast("Vocab quiz deleted")
+                    refreshAllData()
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to delete quiz") }
         }
     }
 
@@ -785,6 +1302,8 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
         startAtMillis: Long?,
         endAtMillis: Long?,
         pinned: Boolean,
+        sendPush: Boolean = false,
+        pushLink: String = "",
         onSuccess: () -> Unit = {}
     ) {
         if (!_uiState.value.isAdmin) return
@@ -792,9 +1311,13 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Title and message are required")
             return
         }
+        if (pushLink.isNotBlank() && !isSafeHttpUrl(pushLink)) {
+            showToast("Push link must start with https:// or http://")
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
-            repo.createNotification(
+            val saveRes = repo.createNotification(
                 AppNotification(
                     title = title,
                     message = message,
@@ -803,13 +1326,34 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
                     startAtMillis = startAtMillis,
                     endAtMillis = endAtMillis
                 )
-            ).onSuccess {
-                _uiState.update { st -> st.copy(isBusy = false, toastMessage = "Update published") }
-                onSuccess()
-                refreshAllData()
-            }.onFailure {
+            )
+            saveRes.onFailure {
                 _uiState.update { st -> st.copy(isBusy = false, toastMessage = it.localizedMessage ?: "Failed to publish update") }
+                return@launch
             }
+
+            var toast = "Update published"
+            if (sendPush) {
+                val users = _uiState.value.allUsers
+                val tokens = users.flatMap { it.fcmTokens }.distinct()
+                if (tokens.isEmpty()) {
+                    toast = "Update saved (no student push tokens registered yet)"
+                } else {
+                    DbbyteStorageClient.sendPushNotification(title, message, pushLink, tokens)
+                        .onSuccess { pushRes ->
+                            if (pushRes.deadTokens.isNotEmpty()) {
+                                repo.removeDeadFcmTokens(pushRes.deadTokens, users)
+                            }
+                            toast = "Update published · Push sent: ${pushRes.sent}, failed: ${pushRes.failed}"
+                        }
+                        .onFailure { err ->
+                            toast = "Update saved, push failed: ${err.localizedMessage ?: "Worker error"}"
+                        }
+                }
+            }
+            _uiState.update { st -> st.copy(isBusy = false, toastMessage = toast) }
+            onSuccess()
+            refreshAllData()
         }
     }
 
