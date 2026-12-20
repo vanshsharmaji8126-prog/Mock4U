@@ -17,19 +17,21 @@ import java.util.Date
  */
 class FirestoreMock4URepository(context: Context) : Mock4URepository {
 
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    )
+    private val appContext = context.applicationContext
 
-    private val usersCol = db.collection("users")
-    private val mocksCol = db.collection("mockTests")
-    private val notesCol = db.collection("notes")
-    private val vocabCol = db.collection("vocabWords")
-    private val notifCol = db.collection("notifications")
-    private val noticesCol = db.collection("notices")
-    private val magsCol = db.collection("magazines")
-    private val attemptsCol = db.collection("attempts")
-    private val scoresCol = db.collection("scores")
+    private val db: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+    }
+
+    private val usersCol by lazy { db.collection("users") }
+    private val mocksCol by lazy { db.collection("mockTests") }
+    private val notesCol by lazy { db.collection("notes") }
+    private val vocabCol by lazy { db.collection("vocabWords") }
+    private val notifCol by lazy { db.collection("notifications") }
+    private val noticesCol by lazy { db.collection("notices") }
+    private val magsCol by lazy { db.collection("magazines") }
+    private val attemptsCol by lazy { db.collection("attempts") }
+    private val scoresCol by lazy { db.collection("scores") }
 
     private fun tsMillis(doc: DocumentSnapshot, field: String): Long =
         doc.getTimestamp(field, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

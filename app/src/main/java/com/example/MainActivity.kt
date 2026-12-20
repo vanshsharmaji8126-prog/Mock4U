@@ -73,7 +73,12 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
     }
 
     LaunchedEffect(Unit) {
-        val current = Firebase.auth.currentUser
+        if (!isFirebaseInitialized(context)) {
+            authError = "Firebase config missing (app/google-services.json). Real Google Login & database ke liye google-services.json GitHub repo ke app/ folder me daal kar APK dobara build karo."
+            vm.onAuthStateResolved(false)
+            return@LaunchedEffect
+        }
+        val current = runCatching { Firebase.auth.currentUser }.getOrNull()
         if (current != null && !current.isAnonymous) {
             vm.onAuthStateResolved(true)
         } else {
