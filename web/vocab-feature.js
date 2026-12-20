@@ -1,6 +1,6 @@
 // Mock4U Web — Vocab Booster, Daily 10 Words, Image Upload (DBByte),
-// JSON/Single Vocab Quiz Builder, TCS iON Quiz Player, Analysis, Spaced Repetition & Web Push.
-import { firebaseConfig, FCM_VAPID_KEY } from './firebase-config.js';
+// JSON/Single Vocab Quiz Builder, TCS iON Quiz Player, Analysis & Spaced Repetition.
+// (Web Push browser prompts removed — push notifications target Android APK devices.)
 
 export const EXAM_TAGS = ['SSC', 'CDS', 'NDA', 'Bank', 'Railway'];
 export const MAX_VOCAB_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -496,86 +496,10 @@ export async function sendPushBroadcast({ title, message, link }, ctx) {
   return res;
 }
 
-async function getBrowserFcmToken() {
-  if (!('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) {
-    throw Error('Is browser mein Web Push support nahi hai. Android Chrome use karein.');
-  }
-  if (!FCM_VAPID_KEY) {
-    throw Error('Web Push VAPID key missing hai. Firebase Console -> Cloud Messaging -> Web Push certificates se key lekar web/firebase-config.js mein FCM_VAPID_KEY set karein.');
-  }
-  const { initializeApp, getApps } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js');
-  const { getMessaging, getToken, isSupported } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-messaging.js');
-  const ok = await isSupported().catch(() => false);
-  if (!ok) throw Error('Firebase Messaging is browser/context mein supported nahi hai (HTTPS required).');
-  const fbApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-  const messaging = getMessaging(fbApp);
-  const reg = await navigator.serviceWorker.register('./firebase-messaging-sw.js');
-  await navigator.serviceWorker.ready;
-  const token = await getToken(messaging, { vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: reg });
-  if (!token) throw Error('Push token generate nahi hua. Notification permission check karein.');
-  return token;
-}
-
-export async function saveFcmTokenForUser(token, ctx) {
-  const { state, fs } = ctx;
-  if (!state.user?.uid || !token) return;
-  try {
-    await fs.updateDoc(fs.doc(fs.db, 'users', state.user.uid), {
-      fcmTokens: fs.arrayUnion(token),
-      updatedAt: fs.serverTimestamp(),
-    });
-    const list = Array.isArray(state.profile?.fcmTokens) ? [...state.profile.fcmTokens] : [];
-    if (!list.includes(token)) list.push(token);
-    if (state.profile) state.profile.fcmTokens = list;
-  } catch (e) { console.warn('Could not save FCM token:', e); }
-}
-
-export async function initWebPushIfGranted(ctx) {
-  if (!ctx.state.user?.uid) return;
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  if (!FCM_VAPID_KEY) return;
-  try {
-    const token = await getBrowserFcmToken();
-    await saveFcmTokenForUser(token, ctx);
-  } catch (e) { console.warn('Push refresh skipped:', e.message); }
-}
-
-export async function requestWebPushPermission(ctx) {
-  const { toast, render } = ctx;
-  try {
-    if (!('Notification' in window)) throw Error('Notifications is browser mein supported nahi hain.');
-    const perm = await Notification.requestPermission();
-    if (perm !== 'granted') {
-      toast('Notification permission deny kar di gayi. Browser settings se baad mein ON kar sakte hain.');
-      render();
-      return;
-    }
-    const token = await getBrowserFcmToken();
-    await saveFcmTokenForUser(token, ctx);
-    toast('Notifications ON ho gayi! Ab sab updates seedhe phone par milenge.');
-    render();
-  } catch (e) {
-    toast(e.message || 'Notifications enable nahi ho payi.');
-    render();
-  }
-}
-
-export function renderPushPromptBanner(ctx) {
-  const { state } = ctx;
-  if (!('Notification' in window) || !state.user) return '';
-  if (state.pushPromptDismissed) return '';
-  if (Notification.permission !== 'default') return '';
-  return `<section class="push-prompt-card" role="region" aria-label="Notification alert prompt">
-    <div>
-      <h4>🔔 Updates seedhe apne phone par paayein!</h4>
-      <p>Naye <b>Mock Tests</b>, <b>Daily 10 Words</b> aur <b>Current Affairs PDF</b> aate hi turant alert paane ke liye notifications allow karein. Jab chahein band kar sakte hain.</p>
-    </div>
-    <div class="push-prompt-actions">
-      <button class="btn" data-action="enable-push">Allow Notifications</button>
-      <button class="btn ghost" data-action="dismiss-push">Baad mein</button>
-    </div>
-  </section>`;
-}
+// Web Push disabled on browser by user choice; no-op exports kept for clean imports.
+export async function initWebPushIfGranted() {}
+export async function requestWebPushPermission() {}
+export function renderPushPromptBanner() { return ''; }
 
 // ---------- Student Views ----------
 export function renderVocabView(ctx) {
