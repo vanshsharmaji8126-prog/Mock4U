@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -19,6 +20,11 @@ fun AccountScreen(
     isAdmin: Boolean,
     isBusy: Boolean,
     attempts: List<MockAttempt>,
+    availableUpdate: AppUpdateInfo?,
+    checkingUpdate: Boolean,
+    updateStatusMessage: String?,
+    onCheckForUpdate: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onSaveProfile: (name: String, phone: String, exam: ExamCategory, lang: LanguagePreference, city: String) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -113,6 +119,64 @@ fun AccountScreen(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed)
                 ) {
                     Text("🚪 Sign out")
+                }
+            }
+        }
+
+        item {
+            LavenderCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("App updates", style = MaterialTheme.typography.titleMedium, color = BrandText)
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandMuted
+                        )
+                    }
+                    if (availableUpdate != null) {
+                        StatusPill("NEW #${availableUpdate.buildNumber}", StatusGreenSoft, StatusGreen, StatusGreen.copy(alpha = 0.25f))
+                    }
+                }
+                if (!updateStatusMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = updateStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (availableUpdate != null) StatusGreen else BrandMuted
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        enabled = !checkingUpdate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("check_update_button")
+                    ) {
+                        Text(if (checkingUpdate) "Checking..." else "Check updates")
+                    }
+                    if (availableUpdate != null) {
+                        Button(
+                            onClick = { onOpenUrl(availableUpdate.downloadUrl) },
+                            colors = ButtonDefaults.buttonColors(containerColor = VioletDeep, contentColor = BrandWhite),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("download_update_button")
+                        ) {
+                            Text("Update now")
+                        }
+                    }
                 }
             }
         }

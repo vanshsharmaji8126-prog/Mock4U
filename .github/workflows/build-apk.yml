@@ -113,6 +113,8 @@ jobs:
           fi
 
       - name: Build debug APK
+        env:
+          MOCK4U_BUILD_NUMBER: ${{ github.run_number }}
         shell: bash
         run: gradle :app:assembleDebug --stacktrace --no-daemon
 

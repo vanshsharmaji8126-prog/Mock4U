@@ -13,11 +13,12 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
+    val ciBuildNumber = System.getenv("MOCK4U_BUILD_NUMBER")?.toIntOrNull()?.takeIf { it > 0 }
     applicationId = "com.aistudio.mock4u.prepzx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = ciBuildNumber ?: 1
+    versionName = if (ciBuildNumber != null) "1.0.$ciBuildNumber" else "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -73,7 +73,13 @@ data class Mock4UUiState(
     val vocabQuizAnswers: Map<Int, Int> = emptyMap(),
 
     val toastMessage: String? = null,
-    val fileOpenUrl: String? = null
+    val fileOpenUrl: String? = null,
+
+    // In-app update checker (GitHub Releases)
+    val availableUpdate: AppUpdateInfo? = null,
+    val updateDismissed: Boolean = false,
+    val checkingUpdate: Boolean = false,
+    val updateStatusMessage: String? = null
 ) {
     val activeNotifications: List<AppNotification>
         get() = notifications.filter { it.isActiveNow() }
@@ -134,6 +140,7 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
             }
             _uiState.update { it.copy(profile = profile) }
             refreshAllData()
+            checkForAppUpdate(manual = false)
         }
     }
 
@@ -204,6 +211,53 @@ class Mock4UViewModel(application: Application) : AndroidViewModel(application) 
     fun clearToast() = _uiState.update { it.copy(toastMessage = null) }
     fun clearFileOpenUrl() = _uiState.update { it.copy(fileOpenUrl = null) }
     fun showToast(msg: String) = _uiState.update { it.copy(toastMessage = msg) }
+
+    fun dismissUpdateBanner() = _uiState.update { it.copy(updateDismissed = true) }
+
+    fun checkForAppUpdate(manual: Boolean = false) {
+        if (_uiState.value.checkingUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    checkingUpdate = true,
+                    updateStatusMessage = if (manual) "Checking for updates..." else it.updateStatusMessage
+                )
+            }
+            AppUpdateChecker.checkForUpdate()
+                .onSuccess { info ->
+                    if (info != null) {
+                        _uiState.update {
+                            it.copy(
+                                checkingUpdate = false,
+                                availableUpdate = info,
+                                updateDismissed = if (manual) false else it.updateDismissed,
+                                updateStatusMessage = "Update available: ${info.title}",
+                                toastMessage = if (manual) "New update found: ${info.title}" else it.toastMessage
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                checkingUpdate = false,
+                                availableUpdate = null,
+                                updateStatusMessage = "You're on the latest version.",
+                                toastMessage = if (manual) "You're already on the latest version." else it.toastMessage
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Unable to check for updates right now."
+                    _uiState.update {
+                        it.copy(
+                            checkingUpdate = false,
+                            updateStatusMessage = if (manual) msg else it.updateStatusMessage,
+                            toastMessage = if (manual) msg else it.toastMessage
+                        )
+                    }
+                }
+        }
+    }
 
     // ---------- Onboarding & Profile ----------
 

@@ -300,11 +300,73 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
                         }
                     }
                 ) { innerPadding ->
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
+                        val updateInfo = state.availableUpdate
+                        if (updateInfo != null && !state.updateDismissed) {
+                            Surface(
+                                color = BrandPanelSoft,
+                                border = BorderStroke(1.dp, BrandBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.SystemUpdate,
+                                        contentDescription = "Update available",
+                                        tint = VioletDeep
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "New update available (${updateInfo.title})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = BrandText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Install directly over your current app — no uninstall needed.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = BrandMuted,
+                                            maxLines = 2
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = vm::dismissUpdateBanner,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Later", color = BrandMuted)
+                                    }
+                                    Button(
+                                        onClick = { openExternalUrl(updateInfo.downloadUrl) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = VioletDeep, contentColor = BrandWhite),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("banner_update_button")
+                                    ) {
+                                        Text("Update")
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
                         when (state.currentTab) {
                             AppTab.HOME -> HomeDashboardScreen(
                                 profile = state.profile,
@@ -384,6 +446,11 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
                                 isAdmin = state.isAdmin,
                                 isBusy = state.isBusy,
                                 attempts = state.attempts,
+                                availableUpdate = state.availableUpdate,
+                                checkingUpdate = state.checkingUpdate,
+                                updateStatusMessage = state.updateStatusMessage,
+                                onCheckForUpdate = { vm.checkForAppUpdate(manual = true) },
+                                onOpenUrl = ::openExternalUrl,
                                 onSaveProfile = vm::saveProfile,
                                 onSignOut = {
                                     signOutGoogle(credentialManager, scope) {
@@ -482,6 +549,7 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
                                 trackColor = BrandPanelSoft,
                                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
                             )
+                        }
                         }
                     }
                 }
