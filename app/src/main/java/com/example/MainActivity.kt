@@ -71,12 +71,21 @@ private fun Mock4UApp(vm: Mock4UViewModel = viewModel()) {
     var authError by remember { mutableStateOf<String?>(null) }
 
     fun openExternalUrl(url: String) {
-        if (!isSafeHttpUrl(url)) {
+        val trimmed = url.trim()
+        if (trimmed.startsWith("mailto:", ignoreCase = true)) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(trimmed)))
+            }.onFailure {
+                vm.showToast("No email app available")
+            }
+            return
+        }
+        if (!isSafeHttpUrl(trimmed)) {
             vm.showToast("Invalid URL")
             return
         }
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)))
         }.onFailure {
             vm.showToast("No browser available to open link")
         }

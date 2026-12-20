@@ -25,7 +25,7 @@ object AppUpdateChecker {
     private const val LATEST_RELEASE_API =
         "https://api.github.com/repos/vanshsharmaji8126-prog/Mock4U/releases/latest"
 
-    private val buildTagRegex = Regex("""debug-apk-build-(\d+)""")
+    private val buildTagRegex = Regex("""(?:release-build|debug-apk-build)-(\d+)""")
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
