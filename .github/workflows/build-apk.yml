@@ -59,40 +59,58 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Create temporary debug keystore
+      - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
           KEYSTORE_PATH="./debug.keystore"
-          if [ -f "${KEYSTORE_PATH}" ]; then
-            echo "Existing debug.keystore detected; skipping generation."
-            exit 0
-          fi
-
           KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
           if [ ! -x "${KEYTOOL_BIN}" ]; then
             echo "::error::keytool not found or not executable at ${KEYTOOL_BIN}."
             exit 1
           fi
 
-          "${KEYTOOL_BIN}" -genkeypair \
-            -v \
-            -keystore "${KEYSTORE_PATH}" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -noprompt >/dev/null
-
-          if [ ! -f "${KEYSTORE_PATH}" ] || [ ! -s "${KEYSTORE_PATH}" ]; then
-            echo "::error::Temporary debug keystore was not created successfully."
-            exit 1
+          if [ -f "${KEYSTORE_PATH}" ]; then
+            echo "Existing debug.keystore detected; skipping generation."
+          elif [ -n "${DEBUG_KEYSTORE_BASE64}" ]; then
+            printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_PATH}"
+            if [ ! -f "${KEYSTORE_PATH}" ] || [ ! -s "${KEYSTORE_PATH}" ]; then
+              echo "::error::Failed to decode DEBUG_KEYSTORE_BASE64 secret into ${KEYSTORE_PATH}."
+              exit 1
+            fi
+            echo "Restored fixed debug keystore from DEBUG_KEYSTORE_BASE64 secret."
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set. Using a temporary random debug keystore — Google Sign-In will fail until a fixed keystore's SHA-1 is added in Firebase Console."
+            "${KEYTOOL_BIN}" -genkeypair \
+              -v \
+              -keystore "${KEYSTORE_PATH}" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -noprompt >/dev/null
+            if [ ! -f "${KEYSTORE_PATH}" ] || [ ! -s "${KEYSTORE_PATH}" ]; then
+              echo "::error::Temporary debug keystore was not created successfully."
+              exit 1
+            fi
+            echo "Temporary debug keystore created successfully."
           fi
 
-          echo "Temporary debug keystore created successfully."
+          SHA1_LINE="$("${KEYTOOL_BIN}" -list -v -keystore "${KEYSTORE_PATH}" -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 'SHA1:' | sed 's/^[[:space:]]*//' || true)"
+          if [ -n "${SHA1_LINE}" ]; then
+            echo "Signing certificate ${SHA1_LINE}"
+            {
+              echo "### Signing Certificate (Public Fingerprint)"
+              echo "- \`${SHA1_LINE}\`"
+              echo "- Add this SHA-1 in **Firebase Console → Project settings → com.aistudio.mock4u.prepzx → Add fingerprint** for Google Sign-In."
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
       - name: Build debug APK
         shell: bash
