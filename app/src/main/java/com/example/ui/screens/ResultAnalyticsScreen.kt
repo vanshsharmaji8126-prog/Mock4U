@@ -524,9 +524,21 @@ private fun CollapsibleQuestionGroup(
             } else {
                 items.forEach { (q, idx) ->
                     val ans = attempt.responses[q.id]
-                    val qText = if (isHindi && q.textHi.isNotBlank()) q.textHi else q.textEn
-                    val opts = if (isHindi && q.optionsHi.size == 4) q.optionsHi else q.optionsEn
-                    val expl = if (isHindi && q.explanationHi.isNotBlank()) q.explanationHi else q.explanationEn
+                    val qText = if (isHindi) q.textHi.ifBlank { q.textEn } else q.textEn.ifBlank { q.textHi }
+                    val enValid = q.optionsEn.size == 4 && q.optionsEn.all { it.isNotBlank() }
+                    val hiValid = q.optionsHi.size == 4 && q.optionsHi.all { it.isNotBlank() }
+                    val opts = when {
+                        isHindi && hiValid -> q.optionsHi
+                        isHindi && enValid -> q.optionsEn
+                        !isHindi && enValid -> q.optionsEn
+                        !isHindi && hiValid -> q.optionsHi
+                        else -> List(4) { i ->
+                            val primary = if (isHindi) q.optionsHi.getOrNull(i) else q.optionsEn.getOrNull(i)
+                            val fallback = if (isHindi) q.optionsEn.getOrNull(i) else q.optionsHi.getOrNull(i)
+                            primary?.takeIf { it.isNotBlank() } ?: fallback.orEmpty()
+                        }
+                    }
+                    val expl = if (isHindi) q.explanationHi.ifBlank { q.explanationEn } else q.explanationEn.ifBlank { q.explanationHi }
                     val spentSec = attempt.questionTimes[q.id] ?: 0
                     Surface(
                         modifier = Modifier.fillMaxWidth(),

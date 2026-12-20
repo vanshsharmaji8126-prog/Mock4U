@@ -46,33 +46,114 @@ object BulkImportParser {
     private fun parseQuestionsArray(arr: JSONArray): List<Question> {
         val list = mutableListOf<Question>()
         for (i in 0 until arr.length()) {
-            val q = arr.getJSONObject(i)
-            val id = q.optString("id").ifBlank { "q_${i + 1}_${UUID.randomUUID().toString().take(6)}" }
-            val optsEn = jsonArrayToStrings(q.optJSONArray("optionsEn"))
-                .let { if (it.size >= 4) it.take(4) else it + List(4 - it.size) { "" } }
-            val optsHiRaw = jsonArrayToStrings(q.optJSONArray("optionsHi"))
-            val optsHi = if (optsHiRaw.size == 4) optsHiRaw else emptyList()
+            val qNum = i + 1
+            val q = arr.optJSONObject(i)
+                ?: throw IllegalArgumentException("Question $qNum: invalid question object.")
+            val id = firstNonBlank(q, "id")
+                .ifBlank { "q_${qNum}_${UUID.randomUUID().toString().take(6)}" }
+
+            val rawTextEn = firstNonBlank(q, "textEn", "question", "questionEn")
+            val rawTextHi = firstNonBlank(q, "textHi", "questionHi", "question_hi")
+            if (rawTextEn.isBlank() && rawTextHi.isBlank()) {
+                throw IllegalArgumentException("Question $qNum: question text is required.")
+            }
+            val textEn = rawTextEn.ifBlank { rawTextHi }
+            val textHi = rawTextHi.ifBlank { rawTextEn }
+
+            val rawOptsEn = firstOptionsArray(q, "optionsEn", "options")
+            val rawOptsHi = firstOptionsArray(q, "optionsHi", "options_hi")
+            val validEn = hasFourNonBlank(rawOptsEn)
+            val validHi = hasFourNonBlank(rawOptsHi)
+            if (!validEn && !validHi) {
+                throw IllegalArgumentException("Question $qNum: all 4 options are required.")
+            }
+            if (rawOptsEn.isNotEmpty() && !validEn) {
+                throw IllegalArgumentException("Question $qNum: all 4 English options are required.")
+            }
+            if (rawOptsHi.isNotEmpty() && !validHi) {
+                throw IllegalArgumentException("Question $qNum: all 4 Hindi options are required.")
+            }
+            val optsEn = if (validEn) rawOptsEn else rawOptsHi
+            val optsHi = if (validHi) rawOptsHi else rawOptsEn
+
+            val correctIdx = parseCorrectIndex(q, qNum)
+
+            val rawExplEn = firstNonBlank(q, "explanationEn", "explanation")
+            val rawExplHi = firstNonBlank(q, "explanationHi")
+            val explEn = rawExplEn.ifBlank { rawExplHi }
+            val explHi = rawExplHi.ifBlank { rawExplEn }
+
             list += Question(
                 id = id,
-                subject = q.optString("subject", "General").trim().ifBlank { "General" },
-                topic = q.optString("topic", "").trim(),
-                textEn = q.optString("textEn", "").trim(),
-                textHi = q.optString("textHi", "").trim(),
+                subject = firstNonBlank(q, "subject").ifBlank { "General" },
+                topic = firstNonBlank(q, "topic"),
+                textEn = textEn,
+                textHi = textHi,
                 optionsEn = optsEn,
                 optionsHi = optsHi,
-                correctOptionIndex = q.optInt("correctOptionIndex", 0).coerceIn(0, 3),
-                explanationEn = q.optString("explanationEn", "").trim(),
-                explanationHi = q.optString("explanationHi", "").trim()
+                correctOptionIndex = correctIdx,
+                explanationEn = explEn,
+                explanationHi = explHi
             )
         }
         return list
+    }
+
+    private fun firstNonBlank(obj: JSONObject, vararg keys: String): String {
+        for (k in keys) {
+            if (obj.has(k) && !obj.isNull(k)) {
+                val value = obj.optString(k, "").trim()
+                if (value.isNotEmpty()) return value
+            }
+        }
+        return ""
+    }
+
+    private fun firstOptionsArray(obj: JSONObject, vararg keys: String): List<String> {
+        for (k in keys) {
+            if (obj.has(k) && !obj.isNull(k)) {
+                val arr = obj.optJSONArray(k) ?: continue
+                return jsonArrayToStrings(arr)
+            }
+        }
+        return emptyList()
+    }
+
+    private fun hasFourNonBlank(opts: List<String>): Boolean =
+        opts.size == 4 && opts.all { it.isNotBlank() }
+
+    private fun parseCorrectIndex(obj: JSONObject, qNum: Int): Int {
+        val raw = when {
+            obj.has("correctOptionIndex") && !obj.isNull("correctOptionIndex") -> obj.opt("correctOptionIndex")
+            obj.has("correctAnswer") && !obj.isNull("correctAnswer") -> obj.opt("correctAnswer")
+            else -> return 0
+        }
+        val index = when (raw) {
+            is Number -> raw.toInt()
+            is String -> {
+                val s = raw.trim().uppercase()
+                when (s) {
+                    "A" -> 0
+                    "B" -> 1
+                    "C" -> 2
+                    "D" -> 3
+                    else -> s.toIntOrNull()
+                }
+            }
+            else -> null
+        }
+        if (index == null || index !in 0..3) {
+            throw IllegalArgumentException("Question $qNum: correct answer must be 0-3 or A-D.")
+        }
+        return index
     }
 
     private fun jsonArrayToStrings(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
-                add(arr.optString(i, "").trim())
+                val item = if (arr.isNull(i)) "" else arr.optString(i, "").trim()
+                add(item)
             }
         }
     }

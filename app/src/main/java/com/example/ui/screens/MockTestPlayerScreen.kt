@@ -55,8 +55,20 @@ fun MockTestPlayerScreen(
     val qs = session.mock.questions
     val q = qs.getOrNull(session.currentIndex) ?: return
     val isHindi = session.language == LanguagePreference.HINDI
-    val qText = if (isHindi && q.textHi.isNotBlank()) q.textHi else q.textEn
-    val opts = if (isHindi && q.optionsHi.size == 4) q.optionsHi else q.optionsEn
+    val qText = if (isHindi) q.textHi.ifBlank { q.textEn } else q.textEn.ifBlank { q.textHi }
+    val enValid = q.optionsEn.size == 4 && q.optionsEn.all { it.isNotBlank() }
+    val hiValid = q.optionsHi.size == 4 && q.optionsHi.all { it.isNotBlank() }
+    val opts = when {
+        isHindi && hiValid -> q.optionsHi
+        isHindi && enValid -> q.optionsEn
+        !isHindi && enValid -> q.optionsEn
+        !isHindi && hiValid -> q.optionsHi
+        else -> List(4) { i ->
+            val primary = if (isHindi) q.optionsHi.getOrNull(i) else q.optionsEn.getOrNull(i)
+            val fallback = if (isHindi) q.optionsEn.getOrNull(i) else q.optionsHi.getOrNull(i)
+            primary?.takeIf { it.isNotBlank() } ?: fallback.orEmpty()
+        }
+    }
     val selectedOpt = session.answers[q.id]
     val currentSubject = q.subject.ifBlank { "General" }
     val subjects = remember(qs) { qs.map { it.subject.ifBlank { "General" } }.distinct() }
