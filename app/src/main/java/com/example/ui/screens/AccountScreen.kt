@@ -181,42 +181,6 @@ fun AccountScreen(
             }
         }
 
-        item {
-            LavenderCard {
-                Text("Privacy & support", style = MaterialTheme.typography.titleMedium, color = BrandText)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Mock4U stores only your Google login details and exam progress securely in Firebase.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = BrandMuted
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onOpenUrl("https://vanshsharmaji8126-prog.github.io/Mock4U/privacy-policy.html") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("privacy_policy_button")
-                    ) {
-                        Text("Privacy policy")
-                    }
-                    OutlinedButton(
-                        onClick = { onOpenUrl("mailto:vanshsharmaji8126@gmail.com?subject=Mock4U%20Support%20or%20Account%20Deletion") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("support_email_button")
-                    ) {
-                        Text("Support / Delete")
-                    }
-                }
-            }
-        }
-
         item { SectionHeaderRow("🕘 Previous attempts") }
         if (attempts.isEmpty()) {
             item { EmptyDashedCard("Your completed mock tests and results will appear here.", emoji = "📊") }
