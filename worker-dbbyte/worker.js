@@ -157,6 +157,11 @@ export default {
                 notification: { title, body: message },
                 data: { title, body: message, ...(link ? { link } : {}) },
                 android: { priority: 'high', notification: { channel_id: 'mock4u_updates' } },
+                webpush: {
+                  headers: { Urgency: 'high' },
+                  notification: { title, body: message, icon: '/icon-192.png', badge: '/icon-192.png' },
+                  ...(link ? { fcm_options: { link } } : {}),
+                },
               },
             }),
           });

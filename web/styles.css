@@ -169,3 +169,62 @@ a{color:#4930C8}
 .auth-card h2{color:#1B1440}
 .auth-card .muted{color:#6B6693}
 .footer-note{color:#6B6693}
+
+/* ===== Vocab Booster + Quiz + Admin + Web Push ===== */
+.vocab-wrap{display:grid;gap:18px;max-width:980px;margin:0 auto}
+.vocab-card{max-width:700px;width:100%;margin:0 auto;text-align:left;padding:24px}
+.vocab-card-center{text-align:center}
+.vocab-img-box{width:100%;max-height:260px;min-height:150px;border-radius:16px;background:#EEE9FF;border:1px solid #E2DBFA;display:grid;place-items:center;overflow:hidden;margin:14px 0 18px}
+.vocab-img{width:100%;max-height:260px;object-fit:contain;display:block;background:#fff}
+.vocab-img-loading{color:#6B6693;font-size:13px;font-weight:600;padding:24px}
+.vocab-word-title{font:800 32px Manrope,sans-serif;color:#4930C8;margin:4px 0 10px;text-align:center;letter-spacing:-.5px}
+.vocab-tags{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:14px}
+.vocab-tag{display:inline-flex;align-items:center;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700;background:#EEE9FF;color:#4930C8;border:1px solid #DDD4FA}
+.vocab-tag.date{background:#FEF3C7;color:#92400E;border-color:#FDE68A}
+.vocab-tag.weak{background:#FEE2E2;color:#B91C1C;border-color:#FECACA}
+.vocab-tag.rev{background:#EDE9FE;color:#5B21B6;border-color:#DDD6FE}
+.vocab-meta-box{background:#fff;border:1px solid #E2DBFA;border-radius:14px;padding:13px 15px;margin:10px 0}
+.vocab-meta-box small{display:block;font-size:10px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#6B6693;margin-bottom:5px}
+.vocab-meta-box p{margin:3px 0;color:#1B1440;font-size:14px;line-height:1.55}
+.vocab-meta-box .hi{color:#332B5E;font-weight:500}
+.vocab-synant{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.vocab-trick{background:#ECFDF5;border:1px solid #A7F3D0;border-left:5px solid #15803D;border-radius:12px;padding:12px 14px;margin:12px 0;color:#065F46;font-size:13px;line-height:1.5}
+.vocab-trick b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:3px;color:#047857}
+.vocab-date-chips{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 8px}
+.vocab-chip{flex:0 0 auto;border:1px solid #E2DBFA;background:#fff;color:#4B4470;border-radius:99px;padding:8px 14px;font-size:12px;font-weight:700;min-height:40px}
+.vocab-chip.active{background:linear-gradient(135deg,#4930C8,#6847FF);color:#fff;border-color:transparent}
+.vocab-word-dots{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:12px 0}
+.vocab-dot{min-width:34px;height:34px;border-radius:10px;border:1px solid #E2DBFA;background:#fff;color:#4B4470;font-size:12px;font-weight:700}
+.vocab-dot.active{background:#4930C8;color:#fff;border-color:#4930C8}
+.vocab-weak-card{background:#FFF5F5;border:1px solid #FECACA;border-left:6px solid #B91C1C;border-radius:16px;padding:16px}
+.vocab-weak-card h3{margin:0 0 6px;color:#991B1B}
+.vocab-weak-card p{margin:0 0 12px;color:#7F1D1D;font-size:13px}
+.vocab-quiz-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.vocab-thumb{width:54px;height:54px;border-radius:12px;object-fit:cover;background:#EEE9FF;border:1px solid #E2DBFA;flex-shrink:0}
+.vocab-thumb-emoji{width:54px;height:54px;border-radius:12px;display:grid;place-items:center;background:#EEE9FF;border:1px solid #E2DBFA;font-size:26px;flex-shrink:0}
+.vocab-admin-item{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid #E2DBFA;background:#fff;border-radius:14px;margin-bottom:10px}
+.vocab-admin-item .grow{flex:1;min-width:0}
+.vocab-admin-item .grow b{display:block;color:#1B1440;font-size:15px}
+.vocab-admin-item .grow small{display:block;color:#6B6693;font-size:12px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vocab-admin-actions{display:flex;gap:8px;flex-shrink:0}
+.tag-checks{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.tag-check{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:10px;border:1px solid #E2DBFA;background:#fff;color:#4B4470;font-size:12px;font-weight:700;cursor:pointer}
+.tag-check input{accent-color:#4930C8}
+.upload-prog{margin:8px 0;padding:10px 12px;border-radius:10px;background:#EEE9FF;color:#4930C8;font-size:12px;font-weight:700}
+.upload-prog .track{margin-top:6px;background:#DCD3FA}
+.upload-err{margin:8px 0;padding:10px 12px;border-radius:10px;background:#FEE2E2;border:1px solid #FECACA;color:#B91C1C;font-size:12px;font-weight:700}
+.preview-row{display:flex;align-items:center;gap:12px;margin-top:8px;padding:10px;border-radius:12px;background:#fff;border:1px dashed #C7BAF7}
+.preview-row img{width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid #E2DBFA}
+.push-prompt-card{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;background:linear-gradient(135deg,#F3EEFF,#E8EEFF);border:1px solid #D5CBFB;border-left:6px solid #4930C8;border-radius:16px;padding:16px;margin-bottom:18px}
+.push-prompt-card h4{margin:0 0 4px;color:#1B1440;font:800 15px Manrope,sans-serif}
+.push-prompt-card p{margin:0;color:#4B4470;font-size:13px;line-height:1.5;max-width:580px}
+.push-prompt-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vq-word-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:99px;background:#EEE9FF;color:#4930C8;font-size:12px;font-weight:800;margin-bottom:8px}
+.tbody{display:grid;grid-template-columns:1fr 290px;gap:16px;padding:18px;max-width:1300px;margin:0 auto}
+.mainq{min-width:0}
+.qa-opt-line{margin:4px 0;font-size:13px}
+.qa-ok{color:#15803D;font-weight:700}
+.qa-bad{color:#B91C1C;font-weight:700}
+@media(max-width:900px){.tbody{grid-template-columns:1fr}.vocab-synant{grid-template-columns:1fr}}
+@media(max-width:600px){.vocab-admin-item{flex-wrap:wrap}.vocab-admin-actions{width:100%;justify-content:flex-end}.vocab-card{padding:16px}.vocab-word-title{font-size:26px}}
+
