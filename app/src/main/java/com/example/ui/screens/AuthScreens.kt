@@ -115,37 +115,42 @@ fun AuthLoginScreen(
 
                 Spacer(Modifier.height(20.dp))
 
-                // 6 real exam logos row matching web/app.js
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // 6 real exam logos in a balanced 3x2 grid
+                Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    ExamLogoCatalog.authLogos.forEach { spec ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = BrandWhite,
-                            border = BorderStroke(1.dp, BrandBorder)
+                    ExamLogoCatalog.authLogos.chunked(3).forEach { rowSpecs ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(min = 66.dp)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Image(
-                                    painter = painterResource(id = spec.resId),
-                                    contentDescription = "${spec.label} logo",
-                                    modifier = Modifier.size(34.dp),
-                                    contentScale = ContentScale.Fit
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = spec.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
-                                    color = BrandMuted
-                                )
+                            rowSpecs.forEach { spec ->
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = BrandWhite,
+                                    border = BorderStroke(1.dp, BrandBorder)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = spec.resId),
+                                            contentDescription = "${spec.label} logo",
+                                            modifier = Modifier.size(34.dp),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = spec.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                                            color = BrandMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
