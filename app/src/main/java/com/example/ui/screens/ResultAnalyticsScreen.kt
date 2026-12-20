@@ -167,8 +167,8 @@ fun ResultAnalyticsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_founder_small),
-                            contentDescription = "Founder Mock4U",
+                            painter = painterResource(id = R.drawable.img_devi_small),
+                            contentDescription = "Maa Saraswati",
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(RoundedCornerShape(14.dp))

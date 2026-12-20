@@ -226,11 +226,9 @@ fun FounderIntroScreen(onDismiss: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_founder),
-            contentDescription = "Founder Mock4U",
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
+            painter = painterResource(id = R.drawable.img_devi_intro),
+            contentDescription = "Maa Saraswati",
+            modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Fit
         )
         TextButton(
