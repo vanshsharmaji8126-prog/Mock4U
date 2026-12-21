@@ -200,7 +200,7 @@ service cloud.firestore {
         && data.subject is string
         && data.subject.size() >= 1 && data.subject.size() <= 60
         && data.published is bool
-        && (!('examCategory' in data) || isExamCategory(data.examCategory))
+        && (!('examCategory' in data) || isExamCategory(data.examCategory) || data.examCategory == 'GENERAL')
         && optString(data, 'examName', 80)
         && optString(data, 'chapter', 100)
         && optString(data, 'summary', 500)
